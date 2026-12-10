@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="media/banner.webp" width="960" alt="flow · Файлы в пути.">
+  <img src="media/banner.gif" width="920" alt="flow · Файлы в пути.">
 </p>
 
 <h1 align="center">flow</h1>
