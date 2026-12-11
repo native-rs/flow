@@ -1,9 +1,7 @@
-<p>
-  <picture>
-    <source media="(prefers-reduced-motion: no-preference)" srcset="media/showcase.webp" type="image/webp">
-    <img src="media/showcase.png" alt="Flow — перенос и копирование файлов" width="1160">
-  </picture>
-</p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="media/flow-dark.svg">
+  <img src="media/flow-light.svg" alt="Flow — перенос и копирование файлов" width="100%">
+</picture>
 
 Когда копируешь папку на флешку или переносишь архив, важно видеть, что дошло и что требует внимания.
 
