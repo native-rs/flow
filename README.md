@@ -3,7 +3,7 @@
   <img src="media/flow-light.svg" alt="Flow — перенос и копирование файлов" width="100%">
 </picture>
 
-Когда копируешь папку на флешку или переносишь архив, важно видеть, что дошло и что требует внимания.
+<picture><source media="(prefers-color-scheme: dark)" srcset="media/logo-dark.svg"><img src="media/logo-light.svg" width="24" height="24" alt=""></picture> Когда копируешь папку на флешку или переносишь архив, важно видеть, что дошло и что требует внимания.
 
 В разработке · [Предложить сценарий](https://github.com/native-rs/flow/issues/new)
 
