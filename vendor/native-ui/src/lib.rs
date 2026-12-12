@@ -6,7 +6,6 @@ mod icon;
 
 pub use icon::{ICON_FONT, ICON_FONT_FALLBACK, Icon};
 
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ColorScheme {
     Light,

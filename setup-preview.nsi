@@ -1,5 +1,8 @@
 ; Preview package built with MinGW + NSIS. The MSVC release uses setup.iss.
 Unicode true
+!ifndef PREVIEW_VERSION
+!define PREVIEW_VERSION "0.3.0"
+!endif
 RequestExecutionLevel user
 ManifestDPIAware true
 !ifdef NATIVE_BUNDLE
@@ -10,10 +13,12 @@ SetCompressor /SOLID lzma
 !include "MUI2.nsh"
 !include "x64.nsh"
 !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\native.Flow.Preview_is1"
+!ifndef PROGRAM
 !define PROGRAM "target\x86_64-pc-windows-gnu\release"
+!endif
 Name "Flow Preview"
 Caption "native. / Flow"
-OutFile "dist\Flow-Preview-Setup-0.3.0-x64.exe"
+OutFile "dist\Flow-Preview-Setup-${PREVIEW_VERSION}-x64.exe"
 InstallDir "$LOCALAPPDATA\Programs\native\Flow Preview"
 !define MUI_ICON "assets\mark.ico"
 !define MUI_UNICON "assets\mark.ico"
@@ -44,7 +49,7 @@ Section
   File /oname=gpui-apache.txt "vendor\native-desktop\LICENSE"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "${ARP}" "DisplayName" "Flow Preview"
-  WriteRegStr HKCU "${ARP}" "DisplayVersion" "0.3.0"
+  WriteRegStr HKCU "${ARP}" "DisplayVersion" "${PREVIEW_VERSION}"
   WriteRegStr HKCU "${ARP}" "DisplayIcon" "$INSTDIR\Flow.exe"
   WriteRegStr HKCU "${ARP}" "Publisher" "native."
   WriteRegStr HKCU "${ARP}" "InstallLocation" "$INSTDIR"
