@@ -250,3 +250,96 @@ fn cancel_waiting_job_while_first_is_running() {
     assert!(!f.out().exists());
     assert!(f.src.is_file());
 }
+
+#[test]
+fn merge_keeps_nested_duplicates_and_file_folder_collisions() {
+    for mode in [Mode::Copy, Mode::Move] {
+        let mut f = Fixture::new();
+        f.src.set_file_name("Проект");
+        fs::create_dir_all(f.src.join("Фото/Пусто")).unwrap();
+        fs::create_dir_all(f.out().join("Фото")).unwrap();
+        fs::write(f.src.join("Фото/a.txt"), "новый").unwrap();
+        fs::write(f.out().join("Фото/a.txt"), "старый").unwrap();
+        fs::write(f.out().join("Фото/a (2).txt"), "ещё").unwrap();
+        fs::write(f.out().join("Фото/Пусто"), "файл").unwrap();
+        let mut spec = f.spec();
+        spec.mode = mode;
+        let j = f.q.submit(uid(), spec).unwrap();
+        f.run();
+        assert!(f.q.read(&j.id).unwrap().can_merge);
+        f.q.control(&j.id, "merge").unwrap();
+        f.run();
+        let result = f.q.read(&j.id).unwrap();
+        assert_eq!(result.state, "done", "{}", result.message);
+        assert_eq!(
+            fs::read_to_string(f.out().join("Фото/a.txt")).unwrap(),
+            "старый"
+        );
+        assert_eq!(
+            fs::read_to_string(f.out().join("Фото/a (2).txt")).unwrap(),
+            "ещё"
+        );
+        assert_eq!(
+            fs::read_to_string(f.out().join("Фото/a (3).txt")).unwrap(),
+            "новый"
+        );
+        assert!(f.out().join("Фото/Пусто (2)").is_dir());
+        assert_eq!(
+            fs::read_to_string(f.out().join("Фото/Пусто")).unwrap(),
+            "файл"
+        );
+        assert_eq!(f.src.exists(), mode == Mode::Copy);
+    }
+}
+#[cfg(target_os = "linux")]
+#[test]
+fn move_to_another_filesystem() {
+    use std::os::unix::fs::MetadataExt;
+    let other = tempfile::tempdir_in("/dev/shm").unwrap();
+    let mut f = Fixture::new();
+    assert_ne!(
+        other.path().metadata().unwrap().dev(),
+        f.src.metadata().unwrap().dev()
+    );
+    f.src.set_file_name("Файлы");
+    fs::create_dir_all(f.src.join("Пусто")).unwrap();
+    let bytes = vec![139; 512 * 1024 + 15];
+    fs::write(f.src.join("data"), &bytes).unwrap();
+    let mut s = f.spec();
+    s.mode = Mode::Move;
+    s.destination = other.path().to_owned();
+    let j = f.q.submit(uid(), s).unwrap();
+    f.run();
+    let result = f.q.read(&j.id).unwrap();
+    assert_eq!(result.state, "done", "{}", result.message);
+    assert!(!f.src.exists());
+    assert!(other.path().join("Файлы/Пусто").is_dir());
+    assert_eq!(fs::read(other.path().join("Файлы/data")).unwrap(), bytes);
+}
+#[test]
+fn interrupted_publication_never_replays_source_removal() {
+    let f = Fixture::new();
+    let mut j = f.q.submit(uid(), f.spec()).unwrap();
+    j.change("finishing", "");
+    f.q.save(&j).unwrap();
+    f.q.recover().unwrap();
+    assert!(f.q.read(&j.id).unwrap().review);
+    assert!(f.q.control(&j.id, "resume").is_err());
+    f.q.control(&j.id, "archive").unwrap();
+    f.run();
+    assert!(f.q.read(&j.id).unwrap().terminal());
+    assert!(f.src.exists());
+}
+#[test]
+fn shell_drops_are_only_drafts() {
+    let f = Fixture::new();
+    assert!(f.q.offer(vec!["relative".into()], None).is_err());
+    f.q.offer(vec![f.src.clone()], Some(f.dst.clone())).unwrap();
+    f.run();
+    assert!(f.q.list().unwrap().is_empty());
+    assert!(!f.out().exists());
+    let offer = f.q.next_offer().unwrap().unwrap();
+    assert_eq!(offer.sources, vec![f.src.clone()]);
+    assert_eq!(offer.destination, Some(f.dst.clone()));
+    assert!(f.q.next_offer().unwrap().is_none());
+}

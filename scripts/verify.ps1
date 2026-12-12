@@ -4,10 +4,13 @@ if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress }
 & $iscc setup.iss
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 $dir = "$env:RUNNER_TEMP\native Flow проба"
-$setup = (Get-ChildItem dist/*.exe)[0]
+$setup = Get-Item dist/Flow-Setup-0.2.0-x64.exe
+$sendTo = Join-Path ([Environment]::GetFolderPath('SendTo')) 'Flow.lnk'
+$menu = 'HKCU:\Software\Classes\Directory\Background\shell\native.Flow\command'
 function Install-Flow {
   $p = Start-Process $setup.FullName -ArgumentList ('/VERYSILENT /NORESTART /DIR="{0}"' -f $dir) -PassThru -Wait
   if ($p.ExitCode -or !(Test-Path "$dir\Flow.exe")) { throw 'installation failed' }
+  if (!(Test-Path $sendTo) -or !(Test-Path $menu)) { throw 'Explorer integration not installed' }
   if ((Get-Content "$env:LOCALAPPDATA\native\components\native.flow.path" -Raw) -ne "$dir\Flow.exe") {throw 'registration failed'}
 }
 Install-Flow
@@ -51,4 +54,5 @@ try {
 }
 $p=Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT /NORESTART' -PassThru -Wait
 if ($p.ExitCode -or (Test-Path "$dir\Flow.exe") -or !(Test-Path "$dir\user.txt")) {throw 'uninstall failed'}
+if ((Test-Path $sendTo) -or (Test-Path $menu)) { throw 'Explorer integrations remained' }
 (Get-FileHash $setup.FullName).Hash | Set-Content dist/SHA256.txt

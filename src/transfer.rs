@@ -1,3 +1,5 @@
+#[path = "finish.rs"]
+mod finish;
 use super::*;
 use sha2::{Digest, Sha256};
 use std::io::Read;
@@ -358,9 +360,20 @@ impl Worker<'_> {
             return Err(invalid("Содержимое рабочей папки изменилось"));
         }
         self.tick(j, true)?;
-        rename_new(&data, target)?;
+        // Once publication starts we can no longer replay the whole operation.
+        j.change("finishing", "");
+        self.queue.save(j)?;
+        let mapped = if j.merge {
+            Some(finish::merge(p, &data, target)?)
+        } else {
+            rename_new(&data, target)?;
+            None
+        };
         let _ = fs::remove_dir(&dir);
         j.stage = None;
+        if j.spec.mode == Mode::Move {
+            finish::retire(p, target, mapped.as_deref())?;
+        }
         Ok(())
     }
     fn execute(&mut self, j: &mut Job) -> io::Result<()> {
@@ -406,37 +419,68 @@ impl Worker<'_> {
         for p in plans {
             j.current = p.src.file_name().unwrap().to_string_lossy().into_owned();
             let mut target = dest.join(p.src.file_name().unwrap());
+            j.can_merge = false;
             if target.try_exists()? {
-                match j.choice.unwrap_or(j.spec.conflict) {
-                    Policy::Skip => {
-                        cleanup(j);
-                        j.cursor += 1;
-                        j.choice = None;
-                        j.skipped += 1;
-                        j.committed += p.size;
-                        j.bytes = j.committed;
-                        self.queue.save(j)?;
-                        continue;
+                if j.merge {
+                    if !p.src.is_dir()
+                        || !regular(&target)?.is_dir()
+                        || p.src.starts_with(target.canonicalize()?)
+                    {
+                        return Err(invalid("Нельзя объединить эти папки"));
                     }
-                    Policy::KeepBoth => target = distinct_name(&target, p.src.is_dir())?,
-                    _ => {
-                        j.change(
-                            "conflict",
-                            "В папке назначения уже есть объект с таким именем",
-                        );
-                        return Ok(());
+                } else {
+                    match j.choice.unwrap_or(j.spec.conflict) {
+                        Policy::Skip => {
+                            cleanup(j);
+                            j.cursor += 1;
+                            j.choice = None;
+                            j.skipped += 1;
+                            j.committed += p.size;
+                            j.bytes = j.committed;
+                            self.queue.save(j)?;
+                            continue;
+                        }
+                        Policy::KeepBoth => target = distinct_name(&target, p.src.is_dir())?,
+                        _ => {
+                            j.can_merge = p.src.is_dir()
+                                && regular(&target)?.is_dir()
+                                && !p.src.starts_with(target.canonicalize()?);
+                            j.change(
+                                "conflict",
+                                "В папке назначения уже есть объект с таким именем",
+                            );
+                            return Ok(());
+                        }
                     }
                 }
+            } else {
+                j.merge = false;
             }
             j.target = Some(target.clone());
             j.state = "running".into();
             self.tick(j, true)?;
-            match j.spec.mode {
-                Mode::Copy => self.copy(j, &p, &dest, &target)?,
-                Mode::Move => {
-                    rename_new(&p.src,&target).map_err(|e|if e.kind()==io::ErrorKind::CrossesDevices{invalid("Перенос между дисками недоступен. Выберите копирование. Исходник сохранён")}else{e})?;
+            if j.spec.mode == Mode::Copy || j.merge || j.stage.is_some() {
+                self.copy(j, &p, &dest, &target)?;
+            } else {
+                j.change("finishing", "");
+                self.queue.save(j)?;
+                match rename_new(&p.src, &target) {
+                    Ok(()) => {}
+                    Err(e)
+                        if e.kind() == io::ErrorKind::CrossesDevices
+                            || (cfg!(windows) && e.raw_os_error() == Some(17)) =>
+                    {
+                        j.change("running", "");
+                        self.copy(j, &p, &dest, &target)?;
+                    }
+                    Err(e) => {
+                        j.change("running", "");
+                        return Err(e);
+                    }
                 }
             }
+            j.merge = false;
+            j.state = "running".into();
             j.cursor += 1;
             j.choice = None;
             j.completed += 1;
@@ -491,12 +535,23 @@ impl Queue {
             };
             if let Some(cmd) = self.take(&j.id)? {
                 match cmd.as_str() {
-                    "cancel" if !j.terminal() => {
+                    "archive" if j.review && j.state == "failed" => {
+                        cleanup(&mut j);
+                        j.archived = true;
+                    }
+                    "merge" if j.can_merge && j.state == "conflict" => {
+                        j.merge = true;
+                        j.change("queued", "");
+                    }
+                    "cancel" if !j.terminal() && !j.review => {
                         cleanup(&mut j);
                         j.change("cancelled", "")
                     }
                     "pause" if j.state == "queued" => j.change("paused", ""),
-                    "resume" if matches!(j.state.as_str(), "paused" | "failed" | "confirm") => {
+                    "resume"
+                        if !j.review
+                            && matches!(j.state.as_str(), "paused" | "failed" | "confirm") =>
+                    {
                         j.change("queued", "")
                     }
                     "keep" | "skip" if j.state == "conflict" => {
@@ -532,7 +587,12 @@ impl Queue {
         if let Err(e) = worker.execute(&mut j)
             && !matches!(j.state.as_str(), "paused" | "cancelled")
         {
-            j.change("failed", &e.to_string());
+            if j.state == "finishing" {
+                j.review = true;
+                j.change("failed",&format!("Проверьте исходную и целевую папки. Часть объектов могла быть передана. {e}"));
+            } else {
+                j.change("failed", &e.to_string());
+            }
         }
         self.save(&j)?;
         Ok(true)

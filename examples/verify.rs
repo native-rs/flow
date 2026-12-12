@@ -105,7 +105,47 @@ fn main() {
         bytes
     );
     q.set_limit(0).unwrap();
-    println!("Transfer, verification, status, collision, cancellation and resume passed.");
+    let merged = submit(TransferMode::Copy);
+    wait(&merged, "conflict");
+    q.control(&merged, "merge").unwrap();
+    wait(&merged, "done");
+    assert_eq!(fs::read(copy.join("отчёт (2).bin")).unwrap(), bytes);
+    assert_eq!(fs::read(copy.join("отчёт.bin")).unwrap(), bytes);
+
+    // Hosted runners normally put the workspace on D: and the user profile on C:.
+    let profile = tempfile::tempdir_in(std::env::var_os("LOCALAPPDATA").unwrap()).unwrap();
+    let scratch = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    if profile.path().components().next() != scratch.path().components().next() {
+        let folder = profile.path().join("Данные");
+        fs::create_dir_all(folder.join("Пусто")).unwrap();
+        fs::write(folder.join("test.bin"), &bytes).unwrap();
+        let id = uid();
+        let req = request(
+            "native.path",
+            Action::TransferSubmit {
+                mode: TransferMode::Move,
+                sources: vec![folder.to_str().unwrap().into()],
+                destination: scratch.path().to_str().unwrap().into(),
+                operation_id: id.clone(),
+                conflict: ConflictPolicy::Ask,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            native_bridge::host::handle(&c, &req).status,
+            Status::Accepted
+        );
+        wait(&id, "confirm");
+        q.control(&id, "resume").unwrap();
+        wait(&id, "done");
+        assert!(!folder.exists());
+        assert_eq!(
+            fs::read(scratch.path().join("Данные/test.bin")).unwrap(),
+            bytes
+        );
+        assert!(scratch.path().join("Данные/Пусто").is_dir());
+    }
+    println!("Transfer, verification, status, collision, cancellation, merge and resume passed.");
 }
 #[cfg(not(windows))]
 fn main() {}

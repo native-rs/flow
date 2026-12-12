@@ -1,7 +1,7 @@
 [Setup]
 AppId=native.Flow
 AppName=Flow
-AppVersion=0.1.0
+AppVersion=0.2.0
 AppPublisher=native.
 DefaultDirName={localappdata}\Programs\native\Flow
 DefaultGroupName=native.
@@ -19,7 +19,7 @@ RestartApplications=no
 SetupIconFile=assets\mark.ico
 UninstallDisplayIcon={app}\Flow.exe
 OutputDir=dist
-OutputBaseFilename=Flow-Setup-0.1.0-x64
+OutputBaseFilename=Flow-Setup-0.2.0-x64
 Compression=lzma2
 [Languages]
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
@@ -27,6 +27,11 @@ Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 Source: "target\release\Flow.exe"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{autoprograms}\native.\Flow"; Filename: "{app}\Flow.exe"
+Name: "{userappdata}\Microsoft\Windows\SendTo\Flow"; Filename: "{app}\Flow.exe"; Parameters: "--send-to"
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\native.Flow"; ValueType: string; ValueData: "Вставить через Flow"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\native.Flow"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\Flow.exe"
+Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\native.Flow\command"; ValueType: string; ValueData: """{app}\Flow.exe"" --paste-here ""%V\."""
 [Run]
 Filename: "{app}\Flow.exe"; Parameters: "--native-register"; Flags: runhidden waituntilterminated
 Filename: "{app}\Flow.exe"; Description: "Открыть Flow"; Flags: nowait postinstall skipifsilent
