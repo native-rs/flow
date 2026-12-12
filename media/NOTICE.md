@@ -1,6 +1,6 @@
 # Материалы оформления
 
-Баннеры и знаки из [native-rs/design](https://github.com/native-rs/design/tree/ee8d820a/brand). Глифы интерфейса взяты из [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons). Текст переведён в кривые из [Inter](https://github.com/rsms/inter).
+Баннеры и знаки из [native-rs/design](https://github.com/native-rs/design/tree/66d97a7ee96edb3d6a9ca19291fab5dbb8063e68/brand). Глифы интерфейса взяты из [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons). Текст переведён в кривые из [Inter](https://github.com/rsms/inter).
 
 ## Fluent UI System Icons
 

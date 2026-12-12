@@ -5,7 +5,7 @@
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="media/logo-dark.svg"><img src="media/logo-light.svg" width="24" height="24" alt=""></picture> Когда копируешь папку на флешку или переносишь архив, важно видеть, что дошло и что требует внимания.
 
-В разработке · [Предложить сценарий](https://github.com/native-rs/flow/issues/new)
+Планируем приложение. Сборок пока нет. · [Предложить сценарий](https://github.com/native-rs/flow/issues/new)
 
 ## Что готовим
 
@@ -19,6 +19,6 @@
 
 ## В составе native.
 
-[Path](https://github.com/native-rs/path)
+[Path](https://github.com/native-rs/path) · [Pack](https://github.com/native-rs/pack)
 
 [Весь каталог](https://github.com/native-rs#компоненты)
