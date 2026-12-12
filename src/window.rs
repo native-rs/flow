@@ -1,159 +1,23 @@
 use super::*;
-use native_bridge::{
-    instance::SingleInstance,
-    window::{WindowChrome, apply_chrome},
-};
-use raw_window_handle::{
-    HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
-};
+use crate::desktop::{self, Desktop};
+use gpui::{Context, Div, IntoElement, KeyDownEvent, Window, div, prelude::*, px};
+use native_bridge::instance::SingleInstance;
+use serde_json::{Value, json};
 use std::{
-    cell::RefCell,
-    mem::zeroed,
-    num::NonZeroIsize,
     ptr::{null, null_mut},
     sync::mpsc,
     time::Duration,
 };
-use windows_sys::{
-    Win32::{
-        Foundation::*,
-        System::LibraryLoader::GetModuleHandleW,
-        UI::{HiDpi::*, WindowsAndMessaging::*},
-    },
-    w,
-};
-use wry::{WebView, WebViewBuilder, WebViewBuilderExtWindows};
-struct Host(NonZeroIsize);
-impl HasWindowHandle for Host {
-    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
-        Ok(unsafe {
-            WindowHandle::borrow_raw(RawWindowHandle::Win32(Win32WindowHandle::new(self.0)))
-        })
-    }
-}
-thread_local! {static VIEW:RefCell<Option<WebView>>=const{RefCell::new(None)};}
-const COMPACT: u32 = WM_APP + 29;
-const SHOW_QUEUE: u32 = WM_APP + 30;
-const UPDATE: u32 = WM_APP + 28;
-const CLASS: *const u16 = w!("native.flow.window");
-fn resize(hwnd: HWND) {
-    VIEW.with_borrow(|slot| {
-        if let Some(view) = slot {
-            let mut rect = RECT::default();
-            unsafe {
-                GetClientRect(hwnd, &mut rect);
-            }
-            let _ = view.set_bounds(wry::Rect {
-                position: wry::dpi::PhysicalPosition::new(0, 0).into(),
-                size: wry::dpi::PhysicalSize::new(
-                    rect.right.max(1) as u32,
-                    rect.bottom.max(1) as u32,
-                )
-                .into(),
-            });
-        }
-    });
-}
-fn chrome(hwnd: HWND) {
-    let _ = apply_chrome(
-        hwnd as isize,
-        WindowChrome {
-            dark_mode: native_contracts::core::preferences(ID).theme.dark(
-                native_bridge::theme::detect_system_theme()
-                    == native_bridge::theme::SystemTheme::Dark,
-            ),
-            ..Default::default()
-        },
-    );
-}
-unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    unsafe {
-        match msg {
-            COMPACT => {
-                let small = wp != 0;
-                let scale = GetDpiForWindow(hwnd) as i32;
-                let (w, h) = if small { (426, 212) } else { (704, 524) };
-                use windows_sys::Win32::Graphics::Gdi::{
-                    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
-                };
-                let mut monitor: MONITORINFO = zeroed();
-                monitor.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-                let mut rect: RECT = zeroed();
-                let mut flags = SWP_NOACTIVATE | SWP_NOMOVE;
-                let (mut width, mut height) = (w * scale / 96, h * scale / 96);
-                if GetWindowRect(hwnd, &mut rect) != 0
-                    && GetMonitorInfoW(
-                        MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
-                        &mut monitor,
-                    ) != 0
-                {
-                    let area = monitor.rcWork;
-                    width = width.min(area.right - area.left);
-                    height = height.min(area.bottom - area.top);
-                    rect.left = rect.left.clamp(area.left, area.right - width);
-                    rect.top = rect.top.clamp(area.top, area.bottom - height);
-                    flags = SWP_NOACTIVATE;
-                }
-                SetWindowPos(
-                    hwnd,
-                    if small { HWND_TOPMOST } else { HWND_NOTOPMOST },
-                    rect.left,
-                    rect.top,
-                    width,
-                    height,
-                    flags,
-                );
-                0
-            }
-            WM_SIZE => {
-                resize(hwnd);
-                0
-            }
-            WM_DPICHANGED => {
-                let r = &*(lp as *const RECT);
-                SetWindowPos(
-                    hwnd,
-                    null_mut(),
-                    r.left,
-                    r.top,
-                    r.right - r.left,
-                    r.bottom - r.top,
-                    SWP_NOZORDER | SWP_NOACTIVATE,
-                );
-                0
-            }
-            WM_SETTINGCHANGE => {
-                chrome(hwnd);
-                0
-            }
-            WM_GETMINMAXINFO => {
-                let info = &mut *(lp as *mut MINMAXINFO);
-                info.ptMinTrackSize = POINT { x: 380, y: 186 };
-                0
-            }
-            WM_DESTROY => {
-                PostQuitMessage(0);
-                0
-            }
-            _ => DefWindowProcW(hwnd, msg, wp, lp),
-        }
-    }
-}
+use windows_sys::{Win32::UI::WindowsAndMessaging::*, w};
 pub fn run(queue: Queue) -> Result<(), Box<dyn std::error::Error>> {
     let _guard = match SingleInstance::acquire(&ID[7..]) {
         Ok(g) => g,
         Err(native_bridge::instance::InstanceError::AlreadyRunning) => {
             unsafe {
-                let old = FindWindowW(CLASS, null());
+                let old = FindWindowW(null(), w!("native. / Flow"));
                 if !old.is_null() {
                     if IsIconic(old) != 0 {
                         ShowWindow(old, SW_RESTORE);
-                    }
-                    if std::env::args_os()
-                        .nth(1)
-                        .is_some_and(|s| s == "--show-queue")
-                    {
-                        PostMessageW(old, SHOW_QUEUE, 0, 0);
                     }
                     SetForegroundWindow(old);
                 }
@@ -169,85 +33,9 @@ pub fn run(queue: Queue) -> Result<(), Box<dyn std::error::Error>> {
         .open(queue.0.join("worker.lock"))?;
     runner.try_lock()?;
     queue.recover()?;
-    let hwnd = unsafe {
-        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let module = GetModuleHandleW(null());
-        let spec = WNDCLASSW {
-            lpfnWndProc: Some(proc),
-            hInstance: module,
-            hIcon: LoadIconW(module, 1usize as _),
-            hCursor: LoadCursorW(null_mut(), IDC_ARROW),
-            lpszClassName: CLASS,
-            ..zeroed()
-        };
-        if RegisterClassW(&spec) == 0 {
-            return Err(io::Error::last_os_error().into());
-        }
-        let dpi = GetDpiForSystem() as i32;
-        let (width, height) = (704, 524);
-        CreateWindowExW(
-            0,
-            CLASS,
-            w!("native. / Flow"),
-            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            width * dpi / 96,
-            height * dpi / 96,
-            null_mut(),
-            null_mut(),
-            module,
-            null(),
-        )
-    };
-    let host = Host(NonZeroIsize::new(hwnd as isize).ok_or_else(io::Error::last_os_error)?);
-    chrome(hwnd);
-    let (send, events) = mpsc::sync_channel::<Command>(16);
-    let (publish, updates) = mpsc::sync_channel::<String>(8);
-    let target = hwnd as usize;
-    let mut ctx = wry::WebContext::new(Some(
-        std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
-            .join("native")
-            .join(ID)
-            .join("webview"),
-    ));
-    let html = include_str!("../ui/index.html")
-        .replace("__TOKENS__", include_str!("../ui/native-ui.v2.css"))
-        .replace("__STYLE__", include_str!("../ui/style.css"))
-        .replace("__SCRIPT__", include_str!("../ui/script.js"))
-        .replace("__ID__", ID);
-    let drops = queue.clone();
-    let errors = send.clone();
-    let view = WebViewBuilder::new_with_web_context(&mut ctx)
-        .with_html(html)
-        .with_browser_accelerator_keys(false)
-        .with_default_context_menus(false)
-        .with_devtools(false)
-        .with_navigation_handler(|s| s == "about:blank" || s.starts_with("data:text/html"))
-        .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
-        .with_drag_drop_handler(move |event| {
-            if let wry::DragDropEvent::Drop { paths, .. } = event
-                && drops.offer(paths, None).is_err()
-            {
-                let _ = errors.try_send(Command::InvalidDrop);
-            }
-            true
-        })
-        .with_ipc_handler(move |req| {
-            if req.body().len() < 1024
-                && let Ok(cmd) = serde_json::from_str(req.body())
-            {
-                let _ = send.try_send(cmd);
-            }
-        })
-        .build_as_child(&host)?;
-    VIEW.with_borrow_mut(|slot| *slot = Some(view));
-    resize(hwnd);
-    unsafe {
-        ShowWindow(hwnd, SW_SHOW);
-    }
     let stop = Arc::new(AtomicBool::new(false));
     let end = stop.clone();
+    let closed = stop.clone();
     let worker_queue = queue.clone();
     let worker = std::thread::spawn(move || {
         let _lock = runner;
@@ -259,122 +47,102 @@ pub fn run(queue: Queue) -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     });
-    let closed = stop.clone();
-    std::thread::spawn(move || {
-        let mut draft = Draft::default();
-        let mut last = String::new();
-        let mut current = None;
-        let mut awaiting_reset = false;
-        let mut core = native_contracts::core::preferences(ID);
-        let mut checked = std::time::Instant::now();
-        let mut message = String::new();
-        while !closed.load(Ordering::Relaxed) {
-            let mut changed = false;
-            match events.recv_timeout(Duration::from_millis(270)) {
-                Ok(cmd) => {
-                    changed = true;
-                    if matches!(&cmd, Command::Reset) {
-                        awaiting_reset = false;
+    desktop::open(
+        "native. / Flow",
+        (810., 560.),
+        (404., 208.),
+        false,
+        "",
+        Box::new(move |target| {
+            let (send, events) = mpsc::sync_channel::<Command>(32);
+            let (publish, updates) = async_channel::bounded::<Value>(8);
+            std::thread::spawn(move || {
+                let mut draft = Draft::default();
+                let mut last = Value::Null;
+                let mut current = None;
+
+                let mut core = native_contracts::core::preferences(ID);
+                let mut checked = std::time::Instant::now();
+                let mut message = String::new();
+                while !closed.load(Ordering::Relaxed) {
+                    let mut changed = false;
+                    match events.recv_timeout(Duration::from_millis(270)) {
+                        Ok(cmd) => {
+                            changed = true;
+
+                            message = draft
+                                .perform(&queue, cmd, target)
+                                .unwrap_or_else(|e| e.to_string());
+                        }
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        Err(mpsc::RecvTimeoutError::Timeout) => {}
                     }
-                    let submitted = matches!(&cmd, Command::Submit { .. });
-                    message = draft
-                        .perform(&queue, cmd, target)
-                        .unwrap_or_else(|e| e.to_string());
-                    if submitted && draft.sources.is_empty() {
-                        awaiting_reset = true;
+                    if draft.offer.is_none()
+                        && draft.sources.is_empty()
+                        && draft.destination.is_none()
+                    {
+                        match queue.next_offer() {
+                            Ok(Some(offer)) => {
+                                message.clear();
+                                draft = Draft {
+                                    offer: Some(offer.id),
+                                    sources: offer.sources,
+                                    destination: offer.destination,
+                                };
+                                changed = true;
+                            }
+                            Ok(None) => {}
+                            Err(e) => message = e.to_string(),
+                        }
                     }
-                }
-                Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-            }
-            if draft.offer.is_none()
-                && draft.sources.is_empty()
-                && draft.destination.is_none()
-                && !awaiting_reset
-            {
-                match queue.next_offer() {
-                    Ok(Some(offer)) => {
-                        message.clear();
-                        draft = Draft {
-                            offer: Some(offer.id),
-                            sources: offer.sources,
-                            destination: offer.destination,
-                        };
-                        changed = true;
-                    }
-                    Ok(None) => {}
-                    Err(e) => message = e.to_string(),
-                }
-            }
-            let jobs = match queue.list() {
-                Ok(j) => j,
-                Err(e) => {
-                    message = e.to_string();
-                    vec![]
-                }
-            };
-            let _ = queue.publish_current(&jobs, &mut current);
-            let path_enabled = native_contracts::runtime::Catalog::current().is_ok_and(|c| {
-                c.enabled(ID) && c.resolve("native.path", Some("path.folder.open")).is_ok()
-            });
-            let views=jobs.iter().filter(|j|!j.terminal()).chain(jobs.iter().rev().filter(|j|j.terminal()).take(100))
+                    let jobs = match queue.list() {
+                        Ok(j) => j,
+                        Err(e) => {
+                            message = e.to_string();
+                            vec![]
+                        }
+                    };
+                    let _ = queue.publish_current(&jobs, &mut current);
+                    let path_enabled =
+                        native_contracts::runtime::Catalog::current().is_ok_and(|c| {
+                            c.enabled(ID)
+                                && c.resolve("native.path", Some("path.folder.open")).is_ok()
+                        });
+                    let views=jobs.iter().filter(|j|!j.terminal()).chain(jobs.iter().rev().filter(|j|j.terminal()).take(100))
                 .map(|j|serde_json::json!({"id":j.id,"mode":j.spec.mode,"source":j.spec.sources.first(),"count":j.spec.sources.len(),"destination":j.spec.destination,
                 "sender":j.spec.sender,"canMerge":j.can_merge,"review":j.review,"archived":j.archived,"progress":j.progress(),"current":j.current,"error":j.message,"created":j.created,"speed":j.speed,"files":j.files}))
                 .collect::<Vec<_>>();
-            if checked.elapsed() >= Duration::from_secs(1) {
-                checked = std::time::Instant::now();
-                let next = native_contracts::core::preferences(ID);
-                if next.theme != core.theme {
-                    unsafe {
-                        PostMessageW(target as HWND, WM_SETTINGCHANGE, 0, 0);
+                    if checked.elapsed() >= Duration::from_secs(1) {
+                        checked = std::time::Instant::now();
+                        let next = native_contracts::core::preferences(ID);
+
+                        core = next;
                     }
-                }
-                core = next;
-            }
-            let payload=serde_json::json!({"core":core,"apps":views,"path":path_enabled,"draft":draft,"limit":queue.limit(),"message":message}).to_string();
-            if !changed && last == payload {
-                continue;
-            }
-            if publish.send(format!("window.render({payload})")).is_err() {
-                break;
-            }
-            last = payload;
-            unsafe {
-                PostMessageW(target as HWND, UPDATE, 0, 0);
-            }
-        }
-    });
-    unsafe {
-        let mut msg: MSG = zeroed();
-        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
-            if msg.hwnd == hwnd && msg.message == SHOW_QUEUE {
-                VIEW.with_borrow(|slot| {
-                    if let Some(view) = slot {
-                        let _ = view.evaluate_script("window.showQueue?.()");
+                    let payload = serde_json::json!({"core":core,"apps":views,"path":path_enabled,"draft":draft,"limit":queue.limit(),"message":message});
+                    if !changed && last == payload {
+                        continue;
                     }
-                });
-                continue;
-            }
-            if msg.hwnd == hwnd && msg.message == UPDATE {
-                while let Ok(js) = updates.try_recv() {
-                    VIEW.with_borrow(|slot| {
-                        if let Some(v) = slot {
-                            let _ = v.evaluate_script(&js);
-                        }
-                    });
+                    if publish.send_blocking(payload.clone()).is_err() {
+                        break;
+                    }
+                    last = payload;
                 }
-                continue;
-            }
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-    }
+            });
+            let _ = send.try_send(Command::Refresh);
+            (
+                Box::new(move |v| {
+                    if let Ok(cmd) = serde_json::from_value::<Command>(v) {
+                        let _ = send.try_send(cmd);
+                    }
+                }),
+                updates,
+            )
+        }),
+    );
     stop.store(true, Ordering::Relaxed);
     let _ = worker.join();
-    VIEW.with_borrow_mut(Option::take);
     Ok(())
 }
-
 use native_contracts::{ConflictPolicy, TransferMode};
 use native_flow::{Spec, uid};
 use serde::{Deserialize, Serialize};
@@ -390,15 +158,15 @@ use std::{
 #[serde(tag = "cmd", rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
     Refresh,
-    InvalidDrop,
+    Drop {
+        paths: Vec<PathBuf>,
+    },
     Files,
     Folder,
     Paste,
     Destination,
     Reset,
-    Compact {
-        enabled: bool,
-    },
+
     Clear,
     Open {
         id: String,
@@ -423,17 +191,22 @@ struct Draft {
     destination: Option<PathBuf>,
 }
 impl Draft {
-    fn perform(&mut self, q: &Queue, cmd: Command, target: usize) -> io::Result<String> {
+    fn perform(&mut self, q: &Queue, cmd: Command, _target: usize) -> io::Result<String> {
         match cmd {
             Command::Refresh => {}
-            Command::InvalidDrop => {
-                return Err(io::Error::other("Не удалось добавить выделенные объекты"));
+            Command::Drop { paths } => {
+                if paths.is_empty() || paths.len() > 4096 {
+                    return Err(io::Error::other("Проверьте выбранные файлы"));
+                }
+                if self.sources.is_empty() {
+                    self.sources = paths;
+                } else {
+                    q.offer(paths, None)?;
+                }
             }
             Command::Reset => *self = Self::default(),
             Command::Clear => q.clear_history()?,
-            Command::Compact { enabled } => unsafe {
-                PostMessageW(target as HWND, COMPACT, enabled as usize, 0);
-            },
+
             Command::Open { id } => {
                 let folder = q.read(&id)?.spec.destination;
                 if !folder.is_dir() {
@@ -552,5 +325,377 @@ pub(super) fn clipboard_files() -> io::Result<Vec<PathBuf>> {
             paths.push(PathBuf::from(OsString::from_wide(&data[..size as usize])));
         }
         Ok(paths)
+    }
+}
+
+use native_ui::{Icon, gpui_kit::gpui_rgb};
+fn line() -> Div {
+    div().flex().flex_wrap().gap(px(5.)).items_center()
+}
+fn mb(value: &Value) -> String {
+    format!("{:.1}", value.as_u64().unwrap_or(0) as f64 / 1048576.)
+}
+impl Desktop {
+    pub(crate) fn receive(&mut self, update: Value, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(f) = update.get("flowOnly") {
+            self.data["flow"] = f.clone();
+            return;
+        }
+        self.theme_name = update["core"]["theme"].as_str().unwrap_or("system").into();
+        if update["draft"]["offer"].is_string()
+            && self.data["draft"]["offer"] != update["draft"]["offer"]
+            && self.local["mini"] == true
+        {
+            self.act(json!({"ui":"mini"}), w, cx);
+        }
+        self.page = "no-search".into();
+        self.data = update;
+    }
+    pub(crate) fn act(&mut self, a: Value, w: &mut Window, _: &mut Context<Self>) {
+        match a["ui"].as_str() {
+            Some("mini") => {
+                let mini = self.local["mini"] != true;
+                self.local["mini"] = json!(mini);
+                if mini {
+                    self.local["size"] = json!([
+                        f32::from(w.bounds().size.width),
+                        f32::from(w.bounds().size.height)
+                    ])
+                }
+                let old = &self.local["size"];
+                w.resize(if mini {
+                    gpui::size(px(440.), px(255.))
+                } else {
+                    gpui::size(
+                        px(old[0].as_f64().unwrap_or(810.) as f32),
+                        px(old[1].as_f64().unwrap_or(560.) as f32),
+                    )
+                });
+                unsafe {
+                    SetWindowPos(
+                        self.hwnd as _,
+                        if mini { HWND_TOPMOST } else { HWND_NOTOPMOST },
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
+                }
+            }
+            Some("policy") => self.local["policy"] = a["value"].clone(),
+            Some("clear") => self.local["clear"] = json!(true),
+            Some("dismiss") => self.local["clear"] = json!(false),
+            None => {
+                self.local["clear"] = json!(false);
+                (self.send)(a)
+            }
+            _ => {}
+        }
+    }
+    pub(crate) fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        let ctrl = e.keystroke.modifiers.control;
+        match e.keystroke.key.as_str() {
+            "v" if ctrl => (self.send)(json!({"cmd":"paste"})),
+            "m" if ctrl => self.act(json!({"ui":"mini"}), w, cx),
+            "escape" if self.local["mini"] == true => self.act(json!({"ui":"mini"}), w, cx),
+            "escape" => self.local["clear"] = json!(false),
+            _ => {}
+        }
+    }
+    pub(crate) fn draw(
+        &mut self,
+        shell: Div,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let mini = self.local["mini"] == true;
+        let draft = &self.data["draft"];
+        let n = draft["sources"].as_array().map_or(0, Vec::len);
+        let limit = self.data["limit"].as_u64().unwrap_or_default();
+        let mut head = self
+            .theme
+            .toolbar()
+            .child(self.heading("Flow"))
+            .child(div().flex_1());
+        if !mini {
+            head = head
+                .child(self.button("files", "Файлы", false, json!({"cmd":"files"}), cx))
+                .child(self.button("folder", "Папка", false, json!({"cmd":"folder"}), cx))
+                .child(self.button("paste", "Вставить", false, json!({"cmd":"paste"}), cx));
+        }
+        head = head.child(self.button(
+            "mini",
+            if mini {
+                "Развернуть"
+            } else {
+                "Мини"
+            },
+            mini,
+            json!({"ui":"mini"}),
+            cx,
+        ));
+        let mut pane = self.panel();
+        if !mini {
+            let mut box_ = div().px(px(10.)).py(px(8.)).flex().flex_col().gap(px(6.));
+            if n > 0 || draft["destination"].is_string() {
+                box_ = box_
+                    .child(
+                        line()
+                            .child(self.theme.icon(Icon::Folder))
+                            .child(
+                                self.labels(
+                                    format!("Выбрано · {n}"),
+                                    draft["sources"][0]
+                                        .as_str()
+                                        .unwrap_or("Выберите файлы")
+                                        .to_owned(),
+                                ),
+                            )
+                            .child(self.button(
+                                "reset",
+                                "Сбросить",
+                                false,
+                                json!({"cmd":"reset"}),
+                                cx,
+                            )),
+                    )
+                    .child(
+                        line()
+                            .child(
+                                self.labels(
+                                    "Куда",
+                                    draft["destination"]
+                                        .as_str()
+                                        .unwrap_or("Папка назначения")
+                                        .to_owned(),
+                                ),
+                            )
+                            .child(self.button(
+                                "dest",
+                                "Выбрать",
+                                false,
+                                json!({"cmd":"destination"}),
+                                cx,
+                            )),
+                    );
+                let policy = self.local["policy"].as_str().unwrap_or("ask");
+                let mut ops = line().child(self.caption("При совпадении"));
+                for (id, l) in [
+                    ("ask", "Спросить"),
+                    ("skip", "Пропустить"),
+                    ("keep_both", "Оба"),
+                ] {
+                    ops = ops.child(self.button(
+                        id,
+                        l,
+                        policy == id,
+                        json!({"ui":"policy","value":id}),
+                        cx,
+                    ));
+                }
+                if n > 0 && draft["destination"].is_string() {
+                    for (mode, label) in [("copy", "Копировать"), ("move", "Перенести")]
+                    {
+                        ops = ops.child(self.button(
+                            mode,
+                            label,
+                            mode == "copy",
+                            json!({"cmd":"submit","mode":mode,"conflict":policy}),
+                            cx,
+                        ))
+                    }
+                }
+                box_ = box_.child(ops);
+            } else {
+                box_ = box_.child(
+                    self.caption("Перетащите файлы сюда или вставьте их из буфера   Ctrl+V"),
+                );
+            }
+            let mut speeds = line().child(self.caption("МиБ/с"));
+            for value in [0, 5, 10, 25, 50, 100, 250, 500, 1024] {
+                speeds = speeds.child(self.button(
+                    format!("speed-{value}"),
+                    if value == 0 {
+                        "Без лимита".to_owned()
+                    } else {
+                        value.to_string()
+                    },
+                    value == limit,
+                    json!({"cmd":"limit","value":value}),
+                    cx,
+                ));
+            }
+            pane = pane.child(box_.child(speeds));
+        }
+        let mut count = 0;
+        let mut history = false;
+        for j in self.data["apps"].as_array().into_iter().flatten() {
+            let id = j["id"].as_str().unwrap_or("");
+            let p = &j["progress"];
+            let state = p["state"].as_str().unwrap_or("");
+            let complete = j["archived"] == true || matches!(state, "done" | "cancelled");
+            if complete && mini {
+                continue;
+            }
+            if complete && !history {
+                history = true;
+                let mut h = self
+                    .item()
+                    .child(self.heading("История"))
+                    .child(div().flex_1());
+                if self.local["clear"] == true {
+                    h = h
+                        .child(self.button("dismiss", "Назад", false, json!({"ui":"dismiss"}), cx))
+                        .child(self.button(
+                            "clear",
+                            "Очистить историю",
+                            true,
+                            json!({"cmd":"clear"}),
+                            cx,
+                        ));
+                } else {
+                    h = h.child(self.button("clear", "Очистить", false, json!({"ui":"clear"}), cx));
+                }
+                pane = pane.child(h);
+            }
+            count += 1;
+            let title = match state {
+                "running" => "Передача",
+                "queued" => "В очереди",
+                "paused" => "Пауза",
+                "cancelled" => "Отменено",
+                "done" => "Готово",
+                "conflict" => "Имя занято",
+                "confirm" => "Копия проверена",
+                "verifying" => "Проверка",
+                "scanning" => "Подготовка",
+                "finishing" => "Завершение",
+                _ => "Требуется проверка",
+            };
+            let frac = (p["bytes"].as_f64().unwrap_or(0.)
+                / p["total"].as_f64().unwrap_or(1.).max(1.))
+            .clamp(0., 1.) as f32;
+            let mut block = div()
+                .flex()
+                .flex_col()
+                .gap(px(5.))
+                .p(px(10.))
+                .border_b_1()
+                .border_color(gpui_rgb(self.theme.tokens.colors.rule));
+            let mode = if j["mode"] == "move" {
+                "Перенос"
+            } else {
+                "Копирование"
+            };
+            block = block.child(self.labels(
+                format!(
+                    "{mode} · {title}   {} / {} МиБ   {} МиБ/с",
+                    mb(&p["bytes"]),
+                    mb(&p["total"]),
+                    mb(&j["speed"])
+                ),
+                format!(
+                    "{}  →  {}",
+                    j["source"].as_str().unwrap_or(""),
+                    j["destination"].as_str().unwrap_or("")
+                ),
+            ));
+            if !complete {
+                block = block.child(
+                    div()
+                        .h(px(4.))
+                        .rounded_full()
+                        .bg(gpui_rgb(self.theme.tokens.colors.rule))
+                        .child(
+                            div()
+                                .rounded_full()
+                                .h_full()
+                                .w(gpui::relative(frac))
+                                .bg(gpui_rgb(self.theme.tokens.colors.muted)),
+                        ),
+                );
+                for k in ["current", "error"] {
+                    if let Some(s) = j[k].as_str().filter(|s| !s.is_empty()) {
+                        block = block.child(self.caption(s.to_owned()));
+                    }
+                }
+            }
+            let mut cmds = line();
+            for (action, label, allowed) in [
+                (
+                    "pause",
+                    "Пауза",
+                    matches!(state, "queued" | "scanning" | "running" | "verifying"),
+                ),
+                (
+                    "resume",
+                    if state == "confirm" {
+                        "Удалить исходники"
+                    } else {
+                        "Продолжить"
+                    },
+                    j["review"] != true && matches!(state, "confirm" | "failed" | "paused"),
+                ),
+                ("skip", "Пропустить", state == "conflict"),
+                ("keep", "Оставить оба", state == "conflict"),
+                (
+                    "merge",
+                    "Объединить",
+                    state == "conflict" && j["canMerge"] == true,
+                ),
+                (
+                    "archive",
+                    "В историю",
+                    state == "failed" && j["review"] == true,
+                ),
+                (
+                    "cancel",
+                    "Отменить",
+                    j["review"] != true && state != "finishing",
+                ),
+            ] {
+                if allowed && !complete {
+                    cmds = cmds.child(self.button(
+                        format!("{id}-{action}"),
+                        label,
+                        false,
+                        json!({"cmd":"update","id":id,"action":action}),
+                        cx,
+                    ));
+                }
+            }
+            pane = pane.child(block.child(cmds.child(self.button(
+                format!("open-{id}"),
+                if self.data["path"] == true {
+                    "В Path"
+                } else {
+                    "В папку"
+                },
+                false,
+                json!({"cmd":"open","id":id}),
+                cx,
+            ))));
+        }
+        if count == 0 {
+            pane = pane.child(
+                self.item()
+                    .child(self.theme.icon(Icon::Copy))
+                    .child(self.caption("Очередь пуста")),
+            )
+        }
+        shell
+            .on_drop(cx.listener(|this, files: &gpui::ExternalPaths, w, cx| {
+                if this.local["mini"] == true {
+                    this.act(json!({"ui":"mini"}), w, cx)
+                }
+                (this.send)(json!({"cmd":"drop","paths":files.paths()}));
+            }))
+            .child(head)
+            .child(pane)
+            .child(self.theme.status_bar(
+                self.data["message"].as_str().unwrap_or("").to_string(),
+                "Ctrl+M",
+            ))
     }
 }

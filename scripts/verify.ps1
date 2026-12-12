@@ -4,7 +4,7 @@ if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress }
 & $iscc setup.iss
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 $dir = "$env:RUNNER_TEMP\native Flow проба"
-$setup = Get-Item dist/Flow-Setup-0.2.3-x64.exe
+$setup = Get-Item dist/Flow-Setup-0.2.4-x64.exe
 $sendTo = Join-Path ([Environment]::GetFolderPath('SendTo')) 'Flow.lnk'
 $menu = 'HKCU:\Software\Classes\Directory\Background\shell\native.Flow\command'
 function Install-Flow {
