@@ -1,0 +1,42 @@
+name: Flow
+on:
+  push:
+    branches: [main, feature/flow]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  engine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo fmt --all -- --check
+      - run: cargo test --locked
+      - run: cargo clippy --locked --all-targets -- -D warnings
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build resources
+        run: |
+          node --check ui/script.js
+          $rc=Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\rc.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          Push-Location assets
+          & $rc.FullName /nologo /fo mark.res mark.rc
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          Pop-Location
+      - run: cargo test --locked
+      - run: cargo build --locked --release --bins --example verify
+      - name: Install, upgrade, submit through Bridge, verify copied files and remove
+        run: ./scripts/verify.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flow-windows-x64
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: flow-window
+          path: desktop.png
