@@ -33,6 +33,7 @@ impl HasWindowHandle for Host {
 }
 thread_local! {static VIEW:RefCell<Option<WebView>>=const{RefCell::new(None)};}
 const COMPACT: u32 = WM_APP + 29;
+const SHOW_QUEUE: u32 = WM_APP + 30;
 const UPDATE: u32 = WM_APP + 28;
 const CLASS: *const u16 = w!("native.flow.window");
 fn resize(hwnd: HWND) {
@@ -70,14 +71,35 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 let small = wp != 0;
                 let scale = GetDpiForWindow(hwnd) as i32;
                 let (w, h) = if small { (426, 212) } else { (704, 524) };
+                use windows_sys::Win32::Graphics::Gdi::{
+                    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+                };
+                let mut monitor: MONITORINFO = zeroed();
+                monitor.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+                let mut rect: RECT = zeroed();
+                let mut flags = SWP_NOACTIVATE | SWP_NOMOVE;
+                let (mut width, mut height) = (w * scale / 96, h * scale / 96);
+                if GetWindowRect(hwnd, &mut rect) != 0
+                    && GetMonitorInfoW(
+                        MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
+                        &mut monitor,
+                    ) != 0
+                {
+                    let area = monitor.rcWork;
+                    width = width.min(area.right - area.left);
+                    height = height.min(area.bottom - area.top);
+                    rect.left = rect.left.clamp(area.left, area.right - width);
+                    rect.top = rect.top.clamp(area.top, area.bottom - height);
+                    flags = SWP_NOACTIVATE;
+                }
                 SetWindowPos(
                     hwnd,
                     if small { HWND_TOPMOST } else { HWND_NOTOPMOST },
-                    0,
-                    0,
-                    w * scale / 96,
-                    h * scale / 96,
-                    SWP_NOMOVE | SWP_NOACTIVATE,
+                    rect.left,
+                    rect.top,
+                    width,
+                    height,
+                    flags,
                 );
                 0
             }
@@ -122,7 +144,15 @@ pub fn run(queue: Queue) -> Result<(), Box<dyn std::error::Error>> {
             unsafe {
                 let old = FindWindowW(CLASS, null());
                 if !old.is_null() {
-                    ShowWindow(old, SW_RESTORE);
+                    if IsIconic(old) != 0 {
+                        ShowWindow(old, SW_RESTORE);
+                    }
+                    if std::env::args_os()
+                        .nth(1)
+                        .is_some_and(|s| s == "--show-queue")
+                    {
+                        PostMessageW(old, SHOW_QUEUE, 0, 0);
+                    }
                     SetForegroundWindow(old);
                 }
             }
@@ -303,6 +333,14 @@ pub fn run(queue: Queue) -> Result<(), Box<dyn std::error::Error>> {
     unsafe {
         let mut msg: MSG = zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            if msg.hwnd == hwnd && msg.message == SHOW_QUEUE {
+                VIEW.with_borrow(|slot| {
+                    if let Some(view) = slot {
+                        let _ = view.evaluate_script("window.showQueue?.()");
+                    }
+                });
+                continue;
+            }
             if msg.hwnd == hwnd && msg.message == UPDATE {
                 while let Ok(js) = updates.try_recv() {
                     VIEW.with_borrow(|slot| {

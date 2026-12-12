@@ -4,7 +4,7 @@ if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress }
 & $iscc setup.iss
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 $dir = "$env:RUNNER_TEMP\native Flow проба"
-$setup = Get-Item dist/Flow-Setup-0.2.0-x64.exe
+$setup = Get-Item dist/Flow-Setup-0.2.1-x64.exe
 $sendTo = Join-Path ([Environment]::GetFolderPath('SendTo')) 'Flow.lnk'
 $menu = 'HKCU:\Software\Classes\Directory\Background\shell\native.Flow\command'
 function Install-Flow {
@@ -45,6 +45,11 @@ try {
   if ($LASTEXITCODE){throw 'integration failed'}
   $app=Get-Process Flow | Where-Object Path -eq $env:FLOW_TEST_EXE | Select-Object -First 1
   if (!$app){throw 'Flow exited'}
+  $originalId = $app.Id
+  $show = Start-Process -FilePath $env:FLOW_TEST_EXE -ArgumentList '--show-queue' -PassThru
+  if (!$show.WaitForExit(9000) -or $show.ExitCode) { throw 'queue activation failed' }
+  $instances = @(Get-Process Flow | Where-Object Path -eq $env:FLOW_TEST_EXE)
+  if ($instances.Count -ne 1 -or $instances[0].Id -ne $originalId) { throw 'expected the original Flow window' }
   Save-Window $app 'desktop'
 } finally {
   Get-Process Flow -ErrorAction SilentlyContinue | Where-Object Path -eq $env:FLOW_TEST_EXE | ForEach-Object {

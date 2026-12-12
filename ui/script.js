@@ -126,6 +126,14 @@ window.render=payload=>{
  for(const id of graphs.keys())if(!model.apps.some(j=>j.id===id&&!done(j)))graphs.delete(id);
  draw()
 };
+window.showQueue=()=>{
+ if(small)$("mini").click();
+ historyTab=false;
+ if(dialog.open&&!submitting)dialog.close("keep-draft");
+ draw();
+ const row=list.querySelector(".running,.verifying,.scanning,.finishing")||list.firstElementChild;
+ row?.scrollIntoView({block:"nearest"});
+};
 function start(cmd){
  historyTab=false;model.message="";draw();
  if(!dialog.open)dialog.showModal();
@@ -145,7 +153,9 @@ $("mini").onclick=()=>{
 $("limit").onchange=()=>send("limit",{value:Number($("limit").value)});
 $("clear").onclick=()=>send("clear");
 $("close").onclick=$("back").onclick=()=>dialog.close();
-dialog.onclose=()=>{submitting=false;$("mode").value="copy";$("policy").value="ask";send("reset")};
+dialog.onclose=()=>{
+ if(dialog.returnValue==="keep-draft"){dialog.returnValue="";return}
+ submitting=false;$("mode").value="copy";$("policy").value="ask";send("reset")};
 $("files").onclick=()=>send("files");
 $("folder").onclick=()=>send("folder");
 $("insert").onclick=()=>send("paste");
