@@ -221,6 +221,7 @@ pub fn run(queue: Queue) -> Result<(), Box<dyn std::error::Error>> {
     std::thread::spawn(move || {
         let mut draft = Draft::default();
         let mut last = String::new();
+        let mut current = None;
         let mut message = String::new();
         while !closed.load(Ordering::Relaxed) {
             let mut changed = false;
@@ -241,6 +242,7 @@ pub fn run(queue: Queue) -> Result<(), Box<dyn std::error::Error>> {
                     vec![]
                 }
             };
+            let _ = queue.publish_current(&jobs, &mut current);
             let views=jobs.iter().filter(|j|!j.terminal()).chain(jobs.iter().rev().filter(|j|j.terminal()).take(100))
                 .map(|j|serde_json::json!({"id":j.id,"mode":j.spec.mode,"source":j.spec.sources.first(),"count":j.spec.sources.len(),"destination":j.spec.destination,
                 "sender":j.spec.sender,"progress":j.progress(),"current":j.current,"error":j.message,"created":j.created,"speed":j.speed,"files":j.files}))

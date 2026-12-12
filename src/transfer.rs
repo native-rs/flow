@@ -404,10 +404,11 @@ impl Worker<'_> {
             j.current = p.src.file_name().unwrap().to_string_lossy().into_owned();
             let mut target = dest.join(p.src.file_name().unwrap());
             if target.try_exists()? {
-                match j.choice.take().unwrap_or(j.spec.conflict) {
+                match j.choice.unwrap_or(j.spec.conflict) {
                     Policy::Skip => {
                         cleanup(j);
                         j.cursor += 1;
+                        j.choice = None;
                         j.skipped += 1;
                         j.committed += p.size;
                         j.bytes = j.committed;
@@ -434,6 +435,7 @@ impl Worker<'_> {
                 }
             }
             j.cursor += 1;
+            j.choice = None;
             j.completed += 1;
             j.committed += p.size;
             j.bytes = j.committed;

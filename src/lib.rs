@@ -136,6 +136,24 @@ impl Queue {
         }
         Ok(j)
     }
+    /// Point launchers at one public snapshot. The private queue stays in Flow.
+    pub fn publish_current(&self, jobs: &[Job], previous: &mut Option<String>) -> io::Result<()> {
+        let active = jobs
+            .iter()
+            .filter(|j| !j.terminal())
+            .min_by_key(|j| match j.state.as_str() {
+                "running" | "verifying" | "scanning" => 0,
+                "confirm" | "conflict" | "failed" => 1,
+                "queued" => 2,
+                _ => 3,
+            });
+        let id = active.map_or("", |j| j.id.as_str());
+        if previous.as_deref() != Some(id) {
+            write_json(&self.0.join("current.json"), &id)?;
+            *previous = Some(id.to_owned());
+        }
+        Ok(())
+    }
     pub fn list(&self) -> io::Result<Vec<Job>> {
         let mut jobs = vec![];
         for item in fs::read_dir(self.0.join("jobs"))? {

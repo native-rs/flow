@@ -124,12 +124,17 @@ fn rejects_recursive_copy_and_bad_ids() {
 }
 #[test]
 fn pause_recover_resume_and_cancel() {
-    for choice in ["resume", "cancel", "modify"] {
+    for choice in ["resume", "cancel", "modify", "keep"] {
         let f = Fixture::new();
         let data = vec![42u8; 2 * 1024 * 1024];
         fs::write(&f.src, &data).unwrap();
         f.q.set_limit(1).unwrap();
         let j = f.q.submit(uid(), f.spec()).unwrap();
+        if choice == "keep" {
+            fs::write(f.out(), "оригинал").unwrap();
+            f.run();
+            f.q.control(&j.id, "keep").unwrap();
+        }
         let q = f.q.clone();
         let handle = thread::spawn(move || q.step(&AtomicBool::new(false)).unwrap());
         for _ in 0..400 {
@@ -143,7 +148,7 @@ fn pause_recover_resume_and_cancel() {
         let mut partial = f.q.read(&j.id).unwrap();
         assert_eq!(partial.state, "paused");
         assert!(partial.bytes > 0 && partial.bytes < partial.total);
-        assert!(!f.out().exists());
+        assert_eq!(f.out().exists(), choice == "keep");
         partial.state = "running".into();
         f.q.save(&partial).unwrap();
         f.q.recover().unwrap();
@@ -164,6 +169,12 @@ fn pause_recover_resume_and_cancel() {
         f.run();
         let after = f.q.read(&j.id).unwrap();
         match choice {
+            "keep" => {
+                assert_eq!(after.state, "done");
+                assert_eq!(fs::read_to_string(f.out()).unwrap(), "оригинал");
+                assert_eq!(fs::read(f.dst.join("Казань 01 (2).txt")).unwrap(), data);
+                assert_eq!(fs::read(&f.src).unwrap(), data);
+            }
             "resume" => {
                 assert_eq!(after.state, "done");
                 assert_eq!(fs::read(f.out()).unwrap(), data)
@@ -192,4 +203,21 @@ fn do_not_follow_links() {
     let j = f.q.submit(uid(), spec).unwrap();
     f.run();
     assert_eq!(f.q.read(&j.id).unwrap().state, "failed");
+}
+#[test]
+fn launcher_snapshot_contains_no_paths_and_clears_after_completion() {
+    let f = Fixture::new();
+    let j = f.q.submit(uid(), f.spec()).unwrap();
+    let mut previous = None;
+    let snapshot = f.q.0.join("current.json");
+    f.q.publish_current(&f.q.list().unwrap(), &mut previous)
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(&snapshot).unwrap(),
+        format!("\"{}\"", j.id)
+    );
+    f.run();
+    f.q.publish_current(&f.q.list().unwrap(), &mut previous)
+        .unwrap();
+    assert_eq!(fs::read_to_string(snapshot).unwrap(), "\"\"");
 }
