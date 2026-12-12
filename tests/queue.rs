@@ -221,3 +221,32 @@ fn launcher_snapshot_contains_no_paths_and_clears_after_completion() {
         .unwrap();
     assert_eq!(fs::read_to_string(snapshot).unwrap(), "\"\"");
 }
+#[test]
+fn cancel_waiting_job_while_first_is_running() {
+    let f = Fixture::new();
+    fs::write(&f.src, vec![7; 6 * 1024 * 1024]).unwrap();
+    f.q.set_limit(1).unwrap();
+    let first = f.q.submit(uid(), f.spec()).unwrap();
+    let copy = f.q.clone();
+    let worker = thread::spawn(move || copy.step(&AtomicBool::new(false)).unwrap());
+    for _ in 0..300 {
+        if f.q.read(&first.id).unwrap().state == "running" {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let second = f.q.submit(uid(), f.spec()).unwrap();
+    f.q.control(&second.id, "cancel").unwrap();
+    for _ in 0..300 {
+        if f.q.read(&second.id).unwrap().state == "cancelled" {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(f.q.read(&second.id).unwrap().state, "cancelled");
+    assert_eq!(f.q.read(&first.id).unwrap().state, "running");
+    f.q.control(&first.id, "cancel").unwrap();
+    worker.join().unwrap();
+    assert!(!f.out().exists());
+    assert!(f.src.is_file());
+}

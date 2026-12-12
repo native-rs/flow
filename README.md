@@ -28,3 +28,5 @@
 `cargo test --locked` проверяет очередь и файлы. Сборка приложения и проверка установленной версии описаны в [workflow](.github/workflows/flow.yml). Скрипт проверки предназначен для изолированной тестовой учётной записи Windows.
 
 [Path](https://github.com/native-rs/path) · [Hub](https://github.com/native-rs/hub) · [Run](https://github.com/native-rs/run) · [SDK](https://github.com/native-rs/sdk) · [Bridge](https://github.com/native-rs/bridge)
+
+Для предварительной сборки с Linux установи цель Rust `x86_64-pc-windows-gnu`, MinGW-w64, Python 3 и NSIS 3, затем выполни `bash scripts/build-preview.sh`. Установщик Flow Preview в папке `dist` включает библиотеку загрузчика WebView2 и использует отдельный каталог. Перед переходом на основную сборку удали Preview. Файлы очереди сохранятся.

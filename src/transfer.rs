@@ -161,6 +161,8 @@ impl Worker<'_> {
             }
             return Err(io::ErrorKind::Interrupted.into());
         }
+        // Waiting jobs must remain responsive during a long copy.
+        self.queue.pending(Some(&j.id))?;
         let limit = self.queue.limit().min(1024);
         if limit != self.limit {
             self.limit = limit;
@@ -202,6 +204,7 @@ impl Worker<'_> {
             let m = regular(&p)?;
             if m.is_dir() {
                 for f in fs::read_dir(&p)? {
+                    self.tick(j, false)?;
                     stack.push(f?.path());
                     if stack.len() + entries.len() > 500_000 {
                         return Err(invalid("Слишком много объектов в одной папке"));
@@ -471,9 +474,21 @@ fn single_link(f: &File) -> io::Result<()> {
 }
 
 impl Queue {
-    pub fn step(&self, stop: &AtomicBool) -> io::Result<bool> {
-        let mut next = None;
-        for mut j in self.list()? {
+    fn pending(&self, active: Option<&str>) -> io::Result<()> {
+        for entry in fs::read_dir(self.0.join("control"))? {
+            let path = entry?.path();
+            if path.extension().is_none_or(|x| x != "json") {
+                continue;
+            }
+            let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if Some(id) == active || !valid_id(id) {
+                continue;
+            }
+            let Ok(mut j) = self.read(id) else {
+                continue;
+            };
             if let Some(cmd) = self.take(&j.id)? {
                 match cmd.as_str() {
                     "cancel" if !j.terminal() => {
@@ -496,11 +511,14 @@ impl Queue {
                 }
                 self.save(&j)?;
             }
-            if j.state == "queued" && next.is_none() {
-                next = Some(j)
-            }
         }
-        let Some(mut j) = next else { return Ok(false) };
+        Ok(())
+    }
+    pub fn step(&self, stop: &AtomicBool) -> io::Result<bool> {
+        self.pending(None)?;
+        let Some(mut j) = self.list()?.into_iter().find(|job| job.state == "queued") else {
+            return Ok(false);
+        };
         let mut worker = Worker {
             queue: self,
             stop,

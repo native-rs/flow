@@ -8,9 +8,9 @@ const graphs=new Map();
 const fmt=(n,d=1)=>n.toLocaleString("ru-RU",{maximumFractionDigits:d});
 function bytes(n){
  let i=0;
- while(n>=1048576 && i===0){n/=1048576;i=2}
- if(n>=1024){n/=1024;i++}
- return fmt(n)+" "+["Б","КБ","МБ","ГБ"][i]
+ const units=["Б","КБ","МБ","ГБ","ТБ","ПБ"];
+ while(n>=1024&&i<units.length-1){n/=1024;i++}
+ return fmt(n)+" "+units[i]
 }
 function remaining(p,speed){
  if(!speed||p.bytes>=p.total)return "";
@@ -43,7 +43,7 @@ function build(j){
 }
 function paint(row,j){
  const get=s=>row.querySelector(s),p=j.progress,state=p.state;
- const name=j.count>1?j.count+" объектов":basename(j.source);
+ const name=j.count>1?"Объектов · "+j.count:basename(j.source);
  get("h2").textContent=(j.mode==="move"?"Перенос · ":"Копирование · ")+name;
  get("h2").title=j.source;
  get(".state").textContent=stateNames[state]||state;
@@ -64,7 +64,7 @@ function paint(row,j){
  let summary=active?bytes(p.bytes)+" из "+bytes(p.total):"Объектов · "+j.count;
  if(done(j))summary=(state==="done"?"Выполнено · ":"Сохранено · ")+p.completed+" / "+j.count+(p.skipped?" · Пропущено "+p.skipped:"")+" · "+new Date(j.created).toLocaleTimeString("ru",{hour:"2-digit",minute:"2-digit"});
  else if(state==="conflict")summary=j.current;
- else if(j.sender!=="native.flow")summary+=" · "+j.sender.slice(7);
+ else if(j.sender!=="native.flow")summary+=" · "+(j.sender==="native.srez"?"Срез":j.sender.charAt(7).toUpperCase()+j.sender.slice(8));
  get("small").textContent=summary;get("small").title=j.current;
  const buttons=get(".actions");
  const key=busy(j)?"running":state;

@@ -1,0 +1,71 @@
+; Preview package built with MinGW + NSIS. The MSVC release uses setup.iss.
+Unicode true
+RequestExecutionLevel user
+ManifestDPIAware true
+SetCompressor /SOLID lzma
+!include "MUI2.nsh"
+!include "x64.nsh"
+!define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\native.Flow.Preview_is1"
+!define PROGRAM "target\x86_64-pc-windows-gnu\release"
+Name "Flow Preview"
+Caption "native. / Flow"
+OutFile "dist\Flow-Preview-Setup-0.1.0-x64.exe"
+InstallDir "$LOCALAPPDATA\Programs\native\Flow Preview"
+!define MUI_ICON "assets\mark.ico"
+!define MUI_UNICON "assets\mark.ico"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "assets\setup-side.bmp"
+!define MUI_WELCOMEPAGE_TITLE "Flow"
+!define MUI_WELCOMEPAGE_TEXT "Копирование и перенос файлов для Windows 11.$\r$\n$\r$\nПриложение установится для текущего пользователя. Для работы нужен Microsoft Edge WebView2 Runtime.$\r$\n$\r$\nПеред обновлением закройте Flow."
+!define MUI_FINISHPAGE_RUN "$INSTDIR\Flow.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "Открыть Flow"
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "Russian"
+
+Function .onInit
+  ${IfNot} ${RunningX64}
+    MessageBox MB_OK|MB_ICONSTOP "Нужна 64-разрядная версия Windows 11."
+    Abort
+  ${EndIf}
+FunctionEnd
+Section
+  SetRegView 64
+  SetShellVarContext current
+  SetOutPath "$INSTDIR"
+  File "${PROGRAM}\Flow.exe"
+  File "${PROGRAM}\WebView2Loader.dll"
+  WriteUninstaller "$INSTDIR\Uninstall.exe"
+  WriteRegStr HKCU "${ARP}" "DisplayName" "Flow Preview"
+  WriteRegStr HKCU "${ARP}" "DisplayVersion" "0.1.0"
+  WriteRegStr HKCU "${ARP}" "DisplayIcon" "$INSTDIR\Flow.exe"
+  WriteRegStr HKCU "${ARP}" "Publisher" "native."
+  WriteRegStr HKCU "${ARP}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "${ARP}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+  CreateDirectory "$SMPROGRAMS\native."
+  CreateShortcut "$SMPROGRAMS\native.\Flow Preview.lnk" "$INSTDIR\Flow.exe"
+  ClearErrors
+  ExecWait '"$INSTDIR\Flow.exe" --native-register' $0
+  IfErrors failed
+  StrCmp $0 0 ok
+  failed:
+    MessageBox MB_OK|MB_ICONSTOP "Не удалось подключить Flow. Проверьте установку приложения."
+    Abort
+  ok:
+SectionEnd
+Section "Uninstall"
+  SetRegView 64
+  SetShellVarContext current
+  ClearErrors
+  Delete "$INSTDIR\Flow.exe"
+  IfErrors 0 +3
+  MessageBox MB_OK|MB_ICONSTOP "Закройте Flow и повторите удаление."
+  Abort
+  Delete "$INSTDIR\WebView2Loader.dll"
+  Delete "$SMPROGRAMS\native.\Flow Preview.lnk"
+  Delete "$INSTDIR\Uninstall.exe"
+  RMDir "$INSTDIR"
+  DeleteRegKey HKCU "${ARP}"
+SectionEnd
