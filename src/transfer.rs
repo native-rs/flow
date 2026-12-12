@@ -231,7 +231,14 @@ impl Worker<'_> {
             size,
         })
     }
-    fn copy_file(&mut self, j: &mut Job, item: &Item, out: &Path) -> io::Result<()> {
+    fn copy_file(
+        &mut self,
+        j: &mut Job,
+        item: &Item,
+        out: &Path,
+        a: &mut [u8],
+        b: &mut [u8],
+    ) -> io::Result<()> {
         let path = &item.path;
         j.current = path
             .file_name()
@@ -250,8 +257,6 @@ impl Worker<'_> {
             opts.share_mode(1);
         }
         let mut source = opts.open(path)?;
-        let mut a = vec![0; CHUNK];
-        let mut b = vec![0; CHUNK];
         let mut hash = Sha256::new();
         let mut offset = 0;
         let mut target = if out.try_exists()? {
@@ -300,7 +305,7 @@ impl Worker<'_> {
         let mut digest = Sha256::new();
         loop {
             self.tick(j, false)?;
-            let n = check.read(&mut b)?;
+            let n = check.read(b)?;
             if n == 0 {
                 break;
             }
@@ -329,6 +334,9 @@ impl Worker<'_> {
             }
         };
         let data = dir.join("data");
+        // Reuse two buffers for the entire tree. Keep the second read and SHA-256 verification.
+        let mut a = vec![0; CHUNK];
+        let mut b = vec![0; CHUNK];
         for item in &p.entries {
             self.tick(j, false)?;
             let rel = item
@@ -343,7 +351,7 @@ impl Worker<'_> {
             if item.dir {
                 ensure_dir(&out)?;
             } else {
-                self.copy_file(j, item, &out)?;
+                self.copy_file(j, item, &out, &mut a, &mut b)?;
             }
         }
         if self.scan(j, &p.src)?.entries != p.entries {
