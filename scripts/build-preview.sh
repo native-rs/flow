@@ -14,4 +14,4 @@ print(pathlib.Path(manifest).parent/"x64"/"WebView2Loader.dll")')
 cp "$loader" "$out/WebView2Loader.dll"
 mkdir -p dist
 makensis -V2 setup-preview.nsi
-(cd dist && sha256sum Flow-Preview-Setup-0.2.2-x64.exe > SHA256.txt)
+(cd dist && sha256sum Flow-Preview-Setup-0.2.3-x64.exe > SHA256.txt)
