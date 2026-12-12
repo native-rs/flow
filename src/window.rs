@@ -58,8 +58,10 @@ fn chrome(hwnd: HWND) {
     let _ = apply_chrome(
         hwnd as isize,
         WindowChrome {
-            dark_mode: native_bridge::theme::detect_system_theme()
-                == native_bridge::theme::SystemTheme::Dark,
+            dark_mode: native_contracts::core::preferences(ID).theme.dark(
+                native_bridge::theme::detect_system_theme()
+                    == native_bridge::theme::SystemTheme::Dark,
+            ),
             ..Default::default()
         },
     );
@@ -263,6 +265,8 @@ pub fn run(queue: Queue) -> Result<(), Box<dyn std::error::Error>> {
         let mut last = String::new();
         let mut current = None;
         let mut awaiting_reset = false;
+        let mut core = native_contracts::core::preferences(ID);
+        let mut checked = std::time::Instant::now();
         let mut message = String::new();
         while !closed.load(Ordering::Relaxed) {
             let mut changed = false;
@@ -317,7 +321,17 @@ pub fn run(queue: Queue) -> Result<(), Box<dyn std::error::Error>> {
                 .map(|j|serde_json::json!({"id":j.id,"mode":j.spec.mode,"source":j.spec.sources.first(),"count":j.spec.sources.len(),"destination":j.spec.destination,
                 "sender":j.spec.sender,"canMerge":j.can_merge,"review":j.review,"archived":j.archived,"progress":j.progress(),"current":j.current,"error":j.message,"created":j.created,"speed":j.speed,"files":j.files}))
                 .collect::<Vec<_>>();
-            let payload=serde_json::json!({"apps":views,"path":path_enabled,"draft":draft,"limit":queue.limit(),"message":message}).to_string();
+            if checked.elapsed() >= Duration::from_secs(1) {
+                checked = std::time::Instant::now();
+                let next = native_contracts::core::preferences(ID);
+                if next.theme != core.theme {
+                    unsafe {
+                        PostMessageW(target as HWND, WM_SETTINGCHANGE, 0, 0);
+                    }
+                }
+                core = next;
+            }
+            let payload=serde_json::json!({"core":core,"apps":views,"path":path_enabled,"draft":draft,"limit":queue.limit(),"message":message}).to_string();
             if !changed && last == payload {
                 continue;
             }

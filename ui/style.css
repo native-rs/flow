@@ -69,3 +69,7 @@ body.small .bottom{margin:4px 0}
 @media(max-width:590px){header,footer{padding:0 10px;gap:4px}header b,header>svg{display:none}nav{margin-left:0}header button{padding:0 7px}article{padding:14px}#new{font-size:12px}.number{font-size:29px}}
 @media(max-width:400px){nav button{font-size:12px;padding:0 4px}#badge{display:none}.stat{flex-wrap:wrap}}
 @media(forced-colors:active){button[aria-pressed=true]{outline:2px solid Highlight}progress{appearance:auto}}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+#completion:empty{display:none}
+#completion:not(:empty){position:fixed;left:50%;bottom:16px;translate:-50% 0;padding:9px 16px;border-radius:10px;background:var(--native-action);color:var(--native-action-text);pointer-events:none;white-space:nowrap;box-shadow:0 6px 24px #0002}

@@ -110,7 +110,21 @@ function draw(){
  $("submit").textContent=$("mode").value==="move"?"Переместить":"Копировать";
  $("warning").textContent=model.message||($("mode").value==="move"?"Между дисками Flow проверит копию перед удалением исходника.":"");
 }
+let completionTimer;
+function applyCore(payload){
+ const prefs=payload.core||{};
+ document.documentElement.dataset.theme=prefs.theme||"system";
+ const notice=$("completion");
+ if(prefs.notifications===false){notice.textContent="";return}
+ const previous=new Set(model.apps.filter(j=>!done(j)).map(j=>j.id));
+ const completed=payload.apps.filter(j=>previous.has(j.id)&&j.progress.state==="done").length;
+ if(!completed)return;
+ clearTimeout(completionTimer);
+ notice.textContent=completed===1?"Передача завершена":"Завершено операций · "+completed;
+ completionTimer=setTimeout(()=>notice.textContent="",3200);
+}
 window.render=payload=>{
+ applyCore(payload);
  const incoming=payload.draft.offer&&payload.draft.offer!==model.draft.offer;
  model=payload;
  if(incoming){
