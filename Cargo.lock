@@ -704,7 +704,7 @@ dependencies = [
 
 [[package]]
 name = "native-flow"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "libc",
  "native-bridge",
