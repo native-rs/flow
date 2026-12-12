@@ -4,6 +4,9 @@ use std::io::{self, Write};
 const ID: &str = "native.flow";
 
 #[cfg(windows)]
+#[path = "../vendor/native-desktop/mod.rs"]
+mod desktop;
+#[cfg(windows)]
 mod window;
 
 fn main() {
