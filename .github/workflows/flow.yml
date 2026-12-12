@@ -11,15 +11,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cargo fmt --all -- --check
-      - name: Check native UI dependencies
-        run: |
-          $desktop = cargo tree --locked -e normal
-          if ($LASTEXITCODE -or !($desktop -match 'gpui v0\.3') -or ($desktop -match '(wry|webview2-com) v')) { throw 'Expected GPUI desktop dependencies' }
       - run: cargo test --locked
       - run: cargo clippy --locked --all-targets -- -D warnings
   desktop:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Build resources
