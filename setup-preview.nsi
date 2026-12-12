@@ -2,20 +2,24 @@
 Unicode true
 RequestExecutionLevel user
 ManifestDPIAware true
+!ifdef NATIVE_BUNDLE
+SetCompress off
+!else
 SetCompressor /SOLID lzma
+!endif
 !include "MUI2.nsh"
 !include "x64.nsh"
 !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\native.Flow.Preview_is1"
 !define PROGRAM "target\x86_64-pc-windows-gnu\release"
 Name "Flow Preview"
 Caption "native. / Flow"
-OutFile "dist\Flow-Preview-Setup-0.2.1-x64.exe"
+OutFile "dist\Flow-Preview-Setup-0.3.0-x64.exe"
 InstallDir "$LOCALAPPDATA\Programs\native\Flow Preview"
 !define MUI_ICON "assets\mark.ico"
 !define MUI_UNICON "assets\mark.ico"
 !define MUI_WELCOMEFINISHPAGE_BITMAP "assets\setup-side.bmp"
 !define MUI_WELCOMEPAGE_TITLE "Flow"
-!define MUI_WELCOMEPAGE_TEXT "Копирование и перенос файлов для Windows 11.$\r$\n$\r$\nПриложение установится для текущего пользователя. Для работы нужен Microsoft Edge WebView2 Runtime.$\r$\n$\r$\nПеред обновлением закройте Flow."
+!define MUI_WELCOMEPAGE_TEXT "Копирование и перенос файлов для Windows 11.$\r$\n$\r$\nПриложение установится для текущего пользователя. $\r$\n$\r$\nПеред обновлением закройте Flow."
 !define MUI_FINISHPAGE_RUN "$INSTDIR\Flow.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Открыть Flow"
 !insertmacro MUI_PAGE_WELCOME
@@ -36,10 +40,11 @@ Section
   SetShellVarContext current
   SetOutPath "$INSTDIR"
   File "${PROGRAM}\Flow.exe"
-  File "${PROGRAM}\WebView2Loader.dll"
+  Delete "$INSTDIR\WebView2Loader.dll"
+  File /oname=gpui-apache.txt "vendor\native-desktop\LICENSE"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "${ARP}" "DisplayName" "Flow Preview"
-  WriteRegStr HKCU "${ARP}" "DisplayVersion" "0.2.1"
+  WriteRegStr HKCU "${ARP}" "DisplayVersion" "0.3.0"
   WriteRegStr HKCU "${ARP}" "DisplayIcon" "$INSTDIR\Flow.exe"
   WriteRegStr HKCU "${ARP}" "Publisher" "native."
   WriteRegStr HKCU "${ARP}" "InstallLocation" "$INSTDIR"
@@ -70,7 +75,7 @@ Section "Uninstall"
   Abort
   Delete "$SENDTO\Flow Preview.lnk"
   DeleteRegKey HKCU "Software\Classes\Directory\Background\shell\native.Flow.Preview"
-  Delete "$INSTDIR\WebView2Loader.dll"
+  Delete "$INSTDIR\gpui-apache.txt"
   Delete "$SMPROGRAMS\native.\Flow Preview.lnk"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"

@@ -1,7 +1,7 @@
 [Setup]
 AppId=native.Flow
 AppName=Flow
-AppVersion=0.2.1
+AppVersion=0.3.0
 AppPublisher=native.
 DefaultDirName={localappdata}\Programs\native\Flow
 DefaultGroupName=native.
@@ -19,11 +19,12 @@ RestartApplications=no
 SetupIconFile=assets\mark.ico
 UninstallDisplayIcon={app}\Flow.exe
 OutputDir=dist
-OutputBaseFilename=Flow-Setup-0.2.1-x64
+OutputBaseFilename=Flow-Setup-0.3.0-x64
 Compression=lzma2
 [Languages]
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 [Files]
+Source: "vendor\native-desktop\LICENSE"; DestDir: "{app}"; DestName: "gpui-apache.txt"; Flags: ignoreversion
 Source: "target\release\Flow.exe"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{autoprograms}\native.\Flow"; Filename: "{app}\Flow.exe"

@@ -6,12 +6,6 @@ cd "$(dirname "$0")/.."
 target=x86_64-pc-windows-gnu
 out=target/$target/release
 cargo build --target "$target" --release --locked --bin Flow --target-dir target
-# Locate the loader shipped with the exact crate pinned by Cargo.lock.
-loader=$(cargo metadata --format-version 1 --locked --filter-platform "$target" | python3 -c '
-import json,sys,pathlib
-manifest,=[p["manifest_path"] for p in json.load(sys.stdin)["packages"] if p["name"]=="webview2-com-sys"]
-print(pathlib.Path(manifest).parent/"x64"/"WebView2Loader.dll")')
-cp "$loader" "$out/WebView2Loader.dll"
 mkdir -p dist
 makensis -V2 setup-preview.nsi
-(cd dist && sha256sum Flow-Preview-Setup-0.2.1-x64.exe > SHA256.txt)
+(cd dist && sha256sum Flow-Preview-Setup-0.3.0-x64.exe > SHA256.txt)

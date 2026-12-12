@@ -1,6 +1,6 @@
 [package]
 name = "native-flow"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 publish = false
 
@@ -18,7 +18,11 @@ tempfile = "3"
 [target.'cfg(windows)'.dependencies]
 native-bridge = {path="vendor/native-bridge"}
 rfd = {version="0.15",default-features=false}
-wry = {version="0.58.2",default-features=false}
+native-ui = {path="vendor/native-ui",features=["gpui"]}
+gpui = "=0.3.0"
+gpui_platform = "=0.3.0"
+async-channel = "2"
+unicode-segmentation = "1"
 raw-window-handle = "0.6"
 windows-sys = {version="0.61",features=["Win32_Foundation","Win32_System_LibraryLoader","Win32_Graphics_Gdi","Win32_UI_HiDpi","Win32_UI_WindowsAndMessaging","Win32_UI_Shell","Win32_System_Com","Win32_UI_Controls_Dialogs","Win32_System_Ole","Win32_System_DataExchange","Win32_Storage_FileSystem"]}
 

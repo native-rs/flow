@@ -7,10 +7,13 @@ pub fn handle(catalog: &Catalog, req: &Request) -> Response<Value> {
     let (status, result) = match &req.action {
         Action::Hello {} => (
             Status::Ok,
-            Some(json!({"protocol":native_contracts::PROTOCOL,"service":"native.host"})),
+            Some(
+                json!({"protocol":native_contracts::PROTOCOL,"service":"native.host","features":["bridge.providers","bridge.open_with"]}),
+            ),
         ),
-        Action::Catalog {} => (Status::Ok, Some(json!(catalog.list()))),
         _ if !catalog.enabled(req.sender.as_str()) => (Status::Denied, None),
+        Action::Catalog {} => (Status::Ok, Some(json!(catalog.list()))),
+        Action::Providers { intent } => (Status::Ok, Some(json!(catalog.providers(*intent)))),
         Action::TransferSubmit { .. }
         | Action::TransferStatus { .. }
         | Action::TransferCancel { .. } => match native_contracts::flow::call(catalog, req) {
