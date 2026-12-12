@@ -5,7 +5,7 @@
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="media/logo-dark.svg"><img src="media/logo-light.svg" width="24" height="24" alt=""></picture> Когда копируешь папку на флешку или переносишь архив, важно видеть, что дошло и что требует внимания.
 
-**[Сборки Windows 11 x64](https://github.com/native-rs/flow/actions/workflows/flow.yml)** · [Сообщить о проблеме](https://github.com/native-rs/flow/issues/new)
+**[Скачать Flow 0.3.0 Preview для Windows 11 x64](https://github.com/native-rs/flow/releases/download/v0.3.0/Flow-Preview-Setup-0.3.0-x64.exe)** · [SHA-256](https://github.com/native-rs/flow/releases/download/v0.3.0/Flow-Preview-Setup-0.3.0-x64.exe.sha256) · [Все выпуски](https://github.com/native-rs/flow/releases) · [Сообщить о проблеме](https://github.com/native-rs/flow/issues/new)
 
 ## Что можно сделать
 
