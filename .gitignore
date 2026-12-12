@@ -1,0 +1,6 @@
+/target/
+/dist/
+**/target/
+/assets/*.res
+/assets/*.o
+*.log

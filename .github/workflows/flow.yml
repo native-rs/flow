@@ -1,0 +1,115 @@
+name: Flow
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  engine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: cargo fmt --all -- --check
+      - run: cargo test --locked
+      - run: cargo clippy --locked --all-targets -- -D warnings
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build resources
+        run: |
+          $rc=Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\rc.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          Push-Location assets
+          & $rc.FullName /nologo /fo mark.res mark.rc
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          Pop-Location
+      - name: Check native UI dependencies
+        run: |
+          $desktop = cargo tree --locked -e normal
+          if ($LASTEXITCODE -or !($desktop -match 'gpui v0\.3') -or ($desktop -match '(wry|webview2-com) v')) { throw 'Expected GPUI desktop dependencies' }
+      - run: cargo test --locked
+      - run: cargo build --locked --release --bins --example verify
+      - name: Install, upgrade, submit through Bridge, verify copied files and remove
+        run: ./scripts/verify.ps1
+      - uses: actions/upload-artifact@v5
+        with:
+          name: flow-windows-x64
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: flow-window
+          path: desktop.png
+      - name: Package native. Preview
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
+          if (!$version) { throw 'No Cargo package version' }
+          $compiler = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (!(Test-Path $compiler)) {
+            choco install nsis -y --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          New-Item dist/packages -ItemType Directory -Force | Out-Null
+          & $compiler /V2 "/DPROGRAM=target\release" "/DPREVIEW_VERSION=$version" setup-preview.nsi
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Move-Item "dist/Flow-Preview-Setup-$version-x64.exe" dist/packages/
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $asset = Get-Item "dist/packages/Flow-Preview-Setup-$version-x64.exe"
+          if (!$asset.Length) { throw 'Empty installer' }
+      - uses: actions/upload-artifact@v5
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          name: preview-setup
+          path: dist/packages/Flow-Preview-Setup-*-x64.exe
+          if-no-files-found: error
+
+  preview:
+    needs: [engine, desktop]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: preview-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v6
+        with:
+          name: preview-setup
+          path: publish
+      - name: Publish verified Windows Preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
+          cd publish
+          asset="Flow-Preview-Setup-${version}-x64.exe"
+          test -s "$asset"
+          sha256sum "$asset" > "$asset.sha256"
+          sha256sum -c "$asset.sha256"
+          if gh release view "$tag" --json isDraft,isPrerelease,assets > "$RUNNER_TEMP/existing.json"; then
+            jq -e --arg file "$asset" '.isPrerelease and (.isDraft | not) and (.assets | map(.name) | index($file) != null and index($file + ".sha256") != null)' "$RUNNER_TEMP/existing.json"
+            echo "Version already published. Existing assets kept."
+            exit 0
+          fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
+            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+          fi
+          gh release create "$tag" "$asset" "$asset.sha256" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Flow $version Preview" --notes "Windows 11 x64. Установщик $asset и контрольная сумма SHA-256."
+          gh release view "$tag" --json url,assets,isPrerelease
