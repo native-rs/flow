@@ -679,11 +679,11 @@ impl Desktop {
                         .child(self.caption(if done {
                             format!("Готово · {}", size(total))
                         } else {
-                            format!(
-                                "Остановлено на {} из {}",
-                                size(j["progress"]["bytes"].as_u64().unwrap_or(0)),
-                                size(total)
-                            )
+                            // A copy cancelled while it was still counting has no full size yet.
+                            match j["progress"]["bytes"].as_u64().unwrap_or(0) {
+                                0 => "Ничего не скопировано".into(),
+                                bytes => format!("Скопировано {}", size(bytes)),
+                            }
                         }))
                 }
                 None => view
