@@ -474,17 +474,18 @@ impl Desktop {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .find(|j| j["progress"]["state"] == "done");
+                .find(|j| !active(j));
             let mut foot = line().child(div().flex_1());
             view = match last {
                 Some(j) => {
                     let files = j["files"].as_u64().unwrap_or(0);
-                    let verb = if j["mode"] == "move" {
-                        "Перенесено"
-                    } else {
-                        "Скопировано"
+                    let done = j["progress"]["state"] == "done";
+                    let verb = match (done, j["mode"] == "move") {
+                        (false, _) => "Отменено",
+                        (true, true) => "Перенесено",
+                        (true, false) => "Скопировано",
                     };
-                    let title = if files > 0 {
+                    let title = if done && files > 0 {
                         format!(
                             "{verb}: {files} {}",
                             plural(files, ["файл", "файла", "файлов"])
@@ -492,17 +493,21 @@ impl Desktop {
                     } else {
                         verb.to_owned()
                     };
-                    foot = foot.child(self.button(
-                        "open-last",
-                        if self.data["path"] == true {
-                            "Открыть в Path"
-                        } else {
-                            "Открыть папку"
-                        },
-                        true,
-                        json!({"cmd":"open","id":j["id"]}),
-                        cx,
-                    ));
+                    if done {
+                        foot = foot.child(self.button(
+                            "open-last",
+                            if self.data["path"] == true {
+                                "Открыть в Path"
+                            } else {
+                                "Открыть папку"
+                            },
+                            true,
+                            json!({"cmd":"open","id":j["id"]}),
+                            cx,
+                        ));
+                    }
+                    let share = j["progress"]["bytes"].as_f64().unwrap_or(0.)
+                        / j["progress"]["total"].as_f64().unwrap_or(1.).max(1.);
                     view.child(self.heading(title))
                         .child(self.caption(format!(
                             "{}  →  {}   {}",
@@ -510,7 +515,7 @@ impl Desktop {
                             folder(&j["destination"]),
                             size(j["progress"]["total"].as_u64().unwrap_or(0))
                         )))
-                        .child(self.theme.progress(1.))
+                        .child(self.theme.progress(if done { 1. } else { share as f32 }))
                 }
                 None => view
                     .child(self.heading("Передач нет"))
