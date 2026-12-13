@@ -53,7 +53,19 @@ try {
   $instances = @(Get-Process Flow | Where-Object Path -eq $env:FLOW_TEST_EXE)
   if ($instances.Count -ne 1 -or $instances[0].Id -ne $originalId) { throw 'expected the original Flow window' }
   Save-Window $app 'compact-running'
-  Start-Sleep 14
+  # Frames of the moving graph, put together into a short clip afterwards.
+  New-Item -ItemType Directory -Force frames | Out-Null
+  $rect = New-Object FlowShot+Box
+  [void][FlowShot]::GetWindowRect($app.MainWindowHandle,[ref]$rect)
+  foreach ($n in 0..59) {
+    $im=New-Object Drawing.Bitmap(($rect.r-$rect.l),($rect.b-$rect.t))
+    $g=[Drawing.Graphics]::FromImage($im)
+    $g.CopyFromScreen($rect.l,$rect.t,0,0,$im.Size)
+    $im.Save(("$pwd\frames\{0:d3}.png" -f $n),[Drawing.Imaging.ImageFormat]::Png)
+    $g.Dispose(); $im.Dispose()
+    Start-Sleep -Milliseconds 50
+  }
+  Start-Sleep 10
   Save-Window $app 'desktop'
 } finally {
   Get-Process Flow -ErrorAction SilentlyContinue | Where-Object Path -eq $env:FLOW_TEST_EXE | ForEach-Object {

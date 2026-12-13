@@ -75,29 +75,41 @@ pub fn push_sample(samples: &mut Vec<u64>, speed: u64, keep: usize) {
 
 /// Points of the speed curve inside a `width` × `height` box, left to right, y growing down.
 /// Samples are averaged with their neighbours so a throttled copy does not draw a saw.
-pub fn curve(samples: &[u64], width: f32, height: f32) -> Vec<(f32, f32)> {
-    if samples.len() < 2 {
+///
+/// `slide` runs from 0 to 1 while the newest sample moves into place: at 0 the curve is the
+/// one drawn before that sample arrived, at 1 the sample is fully shown. With `full` the
+/// oldest sample leaves through the left edge instead of the curve being squeezed.
+pub fn curve(samples: &[u64], slide: f32, full: bool, width: f32, height: f32) -> Vec<(f32, f32)> {
+    let n = samples.len();
+    if n < 2 {
         return vec![(0., height / 2.), (width, height / 2.)];
     }
-    let smooth: Vec<f32> = (0..samples.len())
+    let slide = slide.clamp(0., 1.);
+    let smooth: Vec<f32> = (0..n)
         .map(|i| {
-            let near = &samples[i.saturating_sub(2)..(i + 3).min(samples.len())];
+            let near = &samples[i.saturating_sub(2)..(i + 3).min(n)];
             near.iter().sum::<u64>() as f32 / near.len() as f32
         })
         .collect();
-    let peak = smooth.iter().copied().fold(1., f32::max);
-    let step = width / (smooth.len() - 1) as f32;
-    smooth
+    let mix = |from: f32, to: f32| from + (to - from) * slide;
+    let peak = mix(
+        smooth[..n - 1].iter().copied().fold(1., f32::max),
+        smooth.iter().copied().fold(1., f32::max),
+    );
+    // The peak stays a fifth below the top edge, an idle copy two pixels above the bottom.
+    let y = |v: f32| height - 2. - (v / peak).min(1.) * (height * 0.8 - 2.);
+    let (step, shift) = if full {
+        (width / (n - 2).max(1) as f32, slide)
+    } else {
+        (width / (n as f32 - 2. + slide).max(0.001), 0.)
+    };
+    let mut points: Vec<(f32, f32)> = smooth[..n - 1]
         .iter()
         .enumerate()
-        // The peak stays a fifth below the top edge, an idle copy two pixels above the bottom.
-        .map(|(i, v)| {
-            (
-                i as f32 * step,
-                height - 2. - v / peak * (height * 0.8 - 2.),
-            )
-        })
-        .collect()
+        .map(|(i, v)| (((i as f32 - shift) * step).min(width), y(*v)))
+        .collect();
+    points.push((width, y(mix(smooth[n - 2], smooth[n - 1]))));
+    points
 }
 
 #[cfg(test)]
@@ -151,12 +163,27 @@ mod tests {
 
     #[test]
     fn the_curve_spans_the_box_and_stays_inside() {
-        assert_eq!(curve(&[], 100., 50.), [(0., 25.), (100., 25.)]);
-        let points = curve(&[0, 10, 0, 10, 0, 10, 40], 120., 50.);
+        assert_eq!(curve(&[], 1., false, 100., 50.), [(0., 25.), (100., 25.)]);
+        let points = curve(&[0, 10, 0, 10, 0, 10, 40], 1., false, 120., 50.);
         assert_eq!(points.len(), 7);
-        assert_eq!((points[0].0, points[6].0), (0., 120.));
+        assert_eq!((points[0].0, points[5].0, points[6].0), (0., 100., 120.));
         assert!(points.iter().all(|(_, y)| (10. ..=48.).contains(y)));
         // Neighbouring samples are averaged: the saw 0, 10, 0, 10 does not reach the bottom.
         assert!(points[2].1 < 48.);
+    }
+    #[test]
+    fn a_new_sample_slides_in_from_the_previous_point() {
+        let samples = [10, 10, 10, 40];
+        // Before the slide the newest point sits on the previous one: nothing jumps.
+        let start = curve(&samples, 0., false, 90., 50.);
+        assert_eq!(start[2], start[3]);
+        assert_eq!((start[1].0, start[3].0), (45., 90.));
+        let half = curve(&samples, 0.5, false, 90., 50.);
+        assert_eq!((half[1].0, half[2].0, half[3].0), (36., 72., 90.));
+        assert!(half[3].1 < half[2].1);
+        // A full graph scrolls: the oldest point leaves to the left, the spacing stays.
+        let scroll = curve(&samples, 0.5, true, 90., 50.);
+        assert_eq!((scroll[0].0, scroll[1].0, scroll[3].0), (-22.5, 22.5, 90.));
+        assert_eq!(curve(&samples, 1., true, 90., 50.)[2].0, 45.);
     }
 }

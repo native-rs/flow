@@ -366,7 +366,46 @@ fn folder(path: &Value) -> String {
 fn mb(value: &Value) -> String {
     format!("{:.1}", value.as_u64().unwrap_or(0) as f64 / 1048576.)
 }
+/// Done part of a transfer, 0 to 1.
+fn share(job: &Value) -> f64 {
+    let total = job["progress"]["total"].as_f64().unwrap_or(0.);
+    if job["progress"]["state"] == "done" {
+        1.
+    } else if total > 0. {
+        (job["progress"]["bytes"].as_f64().unwrap_or(0.) / total).clamp(0., 1.)
+    } else {
+        0.
+    }
+}
+/// Milliseconds since Flow started, for the graph motion.
+fn now() -> f64 {
+    static START: std::sync::LazyLock<std::time::Instant> =
+        std::sync::LazyLock::new(std::time::Instant::now);
+    START.elapsed().as_secs_f64() * 1000.
+}
+/// Windows "Animation effects" setting; off means the graph jumps straight to its new state.
+fn animated() -> bool {
+    let mut on = 1i32;
+    unsafe {
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut on).cast(), 0);
+    }
+    on != 0
+}
 impl Desktop {
+    /// Where the graph motion is: 0 to 1 through the current step, and the share drawn now.
+    fn motion(&self) -> (f32, f64) {
+        let (Some(tick), Some(to)) = (self.local["tick"].as_f64(), self.local["to"].as_f64())
+        else {
+            return (1., 0.);
+        };
+        let step = if animated() {
+            ((now() - tick) / self.local["span"].as_f64().unwrap_or(1.)).clamp(0., 1.)
+        } else {
+            1.
+        };
+        let was = self.local["was"].as_f64().unwrap_or(to);
+        (step as f32, was + (to - was) * step)
+    }
     pub(crate) fn receive(&mut self, update: Value, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(f) = update.get("flowOnly") {
             self.data["flow"] = f.clone();
@@ -386,6 +425,8 @@ impl Desktop {
         if shown["id"].is_string() && self.local["shown"] != shown["id"] {
             self.local["shown"] = shown["id"].clone();
             self.local["speeds"] = json!([]);
+            self.local["was"] = json!(0.);
+            self.local["to"] = json!(0.);
             // A new transfer that starts on its own (from Path or the menu) opens compact;
             // falling back to one already in the queue leaves the window as it is.
             let known = self.data["apps"]
@@ -400,15 +441,36 @@ impl Desktop {
                 self.act(json!({"ui":"mini"}), w, cx);
             }
         }
-        if shown["progress"]["state"] == "running" {
-            let mut speeds: Vec<u64> =
-                serde_json::from_value(self.local["speeds"].take()).unwrap_or_default();
-            native_flow::compact::push_sample(
-                &mut speeds,
-                shown["speed"].as_u64().unwrap_or(0),
-                GRAPH_SAMPLES,
-            );
-            self.local["speeds"] = json!(speeds);
+        let followed = update["apps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|j| j["id"] == self.local["shown"]);
+        if let Some(j) = followed {
+            let running = j["progress"]["state"] == "running";
+            let to = share(j);
+            if running || Some(to) != self.local["to"].as_f64() {
+                // The graph eases from what is on screen now to the new state over about
+                // the time between two updates, so the curve moves without steps.
+                let (was, at) = (self.motion().1, now());
+                let span = at - self.local["tick"].as_f64().unwrap_or(at);
+                self.local["was"] = json!(was);
+                self.local["to"] = json!(to);
+                self.local["span"] = json!(span.clamp(120., 1000.));
+                self.local["tick"] = json!(at);
+                self.local["slid"] = json!(running);
+            }
+            if running {
+                let mut speeds: Vec<u64> =
+                    serde_json::from_value(self.local["speeds"].take()).unwrap_or_default();
+                // One sample more than drawn: the oldest slides out while the newest slides in.
+                native_flow::compact::push_sample(
+                    &mut speeds,
+                    j["speed"].as_u64().unwrap_or(0),
+                    GRAPH_SAMPLES + 1,
+                );
+                self.local["speeds"] = json!(speeds);
+            }
         }
         self.data = update;
     }
@@ -484,14 +546,25 @@ impl Desktop {
             .collect();
         let ink = if live { c.action } else { c.muted };
         let (line, fill) = (gpui_rgb(ink), gpui_rgba(ink, 0x26));
-        let share = share.clamp(0., 1.);
+        let own = self.local["shown"] == *id;
+        let (step, eased) = if own { self.motion() } else { (1., 0.) };
+        let share = if own {
+            eased as f32
+        } else {
+            share.clamp(0., 1.)
+        };
+        let slide = if self.local["slid"] == true { step } else { 1. };
+        let full = speeds.len() > GRAPH_SAMPLES;
         let curve = gpui::canvas(
             |_, _, _| (),
             move |bounds, (), window, _| {
+                if step < 1. {
+                    window.request_animation_frame();
+                }
                 let (x, y) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
                 let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
                 let points: Vec<gpui::Point<gpui::Pixels>> =
-                    native_flow::compact::curve(&speeds, w * share, h)
+                    native_flow::compact::curve(&speeds, slide, full, w * share, h)
                         .into_iter()
                         .map(|(px_, py)| gpui::point(px(x + px_), px(y + py)))
                         .collect();

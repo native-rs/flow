@@ -46,6 +46,7 @@ jobs:
           path: |
             desktop.png
             compact-running.png
+            frames/
       - name: Package native. Preview
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         shell: pwsh
