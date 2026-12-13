@@ -5,7 +5,7 @@
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="media/logo-dark.svg"><img src="media/logo-light.svg" width="24" height="24" alt=""></picture> Когда копируешь папку на флешку или переносишь архив, важно видеть, что дошло и что требует внимания.
 
-**[Скачать Flow 0.3.0 Preview для Windows 11 x64](https://github.com/native-rs/flow/releases/download/v0.3.0/Flow-Preview-Setup-0.3.0-x64.exe)** · [SHA-256](https://github.com/native-rs/flow/releases/download/v0.3.0/Flow-Preview-Setup-0.3.0-x64.exe.sha256) · [Все выпуски](https://github.com/native-rs/flow/releases) · [Сообщить о проблеме](https://github.com/native-rs/flow/issues/new)
+**[Скачать Flow 0.3.1 Preview для Windows 11 x64](https://github.com/native-rs/flow/releases/download/v0.3.1/Flow-Preview-Setup-0.3.1-x64.exe)** · [SHA-256](https://github.com/native-rs/flow/releases/download/v0.3.1/Flow-Preview-Setup-0.3.1-x64.exe.sha256) · [Все выпуски](https://github.com/native-rs/flow/releases) · [Сообщить о проблеме](https://github.com/native-rs/flow/issues/new)
 
 ## Что можно сделать
 
@@ -26,7 +26,7 @@
 
 Flow читает тему и настройку уведомлений из SDK раз в секунду, пока открыто окно. После завершения передачи появляется короткое сообщение. Его можно отключить в Hub → Core. Ошибки и подтверждения всегда видны. При отключённой связи с Flow используются системная тема и стандартные уведомления. Hub можно закрыть или вовсе не устанавливать.
 
-## Предварительная версия 0.3.0
+## Предварительная версия 0.3.1
 
 В сборке GitHub Actions открой артефакт **flow-windows-x64**, распакуй его и запусти Setup. Окно работает на Rust и GPUI. Hub и Path можно поставить отдельно.
 
@@ -41,5 +41,3 @@ Flow читает тему и настройку уведомлений из SDK
 `cargo test --locked` проверяет очередь и файлы. Сборка приложения и проверка установленной версии описаны в [workflow](.github/workflows/flow.yml). Скрипт проверки предназначен для изолированной тестовой учётной записи Windows.
 
 [Path](https://github.com/native-rs/path) · [Hub](https://github.com/native-rs/hub) · [Run](https://github.com/native-rs/run) · [SDK](https://github.com/native-rs/sdk) · [Bridge](https://github.com/native-rs/bridge)
-
-Для предварительной сборки с Linux установи цель Rust `x86_64-pc-windows-gnu`, MinGW-w64, Python 3 и NSIS 3, затем выполни `bash scripts/build-preview.sh`. Установщик Flow Preview в папке `dist` использует отдельный каталог. Перед переходом на основную сборку удали Preview. Файлы очереди сохранятся.

@@ -6,6 +6,8 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+env:
+  NATIVE_SETUP_REV: 26c183728279add7348df51331c550dda66dbadd
 jobs:
   engine:
     runs-on: ubuntu-latest
@@ -47,27 +49,58 @@ jobs:
             desktop.png
             compact-running.png
             frames/
+      - name: Get the native. installer
+        id: setup-tool
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/native-setup.exe
+          key: native-setup-${{ env.NATIVE_SETUP_REV }}
+      - if: steps.setup-tool.outputs.cache-hit != 'true'
+        run: cargo install --git https://github.com/native-rs/sdk --rev $env:NATIVE_SETUP_REV native-setup --locked
       - name: Package native. Preview
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
           if (!$version) { throw 'No Cargo package version' }
-          $compiler = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
-          if (!(Test-Path $compiler)) {
-            choco install nsis -y --no-progress
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          }
+          $stage = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/preview-files"
+          Copy-Item target/release/Flow.exe "$stage/Flow.exe"
+          Copy-Item vendor/native-desktop/LICENSE "$stage/gpui-apache.txt"
+          $manifest = Get-Content setup.json -Raw | ConvertFrom-Json
+          $manifest.version = $version
+          $file = "$env:RUNNER_TEMP/setup.json"
+          [IO.File]::WriteAllText($file, ($manifest | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding $false))
           New-Item dist/packages -ItemType Directory -Force | Out-Null
-          & $compiler /V2 "/DPROGRAM=target\release" "/DPREVIEW_VERSION=$version" setup-preview.nsi
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Move-Item "dist/Flow-Preview-Setup-$version-x64.exe" dist/packages/
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $asset = Get-Item "dist/packages/Flow-Preview-Setup-$version-x64.exe"
-          if (!$asset.Length) { throw 'Empty installer' }
+          $asset = "$pwd/dist/packages/Flow-Preview-Setup-$version-x64.exe"
+          native-setup pack --manifest $file --payload $stage --out $asset | Out-Host
+          if ($LASTEXITCODE -or !(Get-Item $asset).Length) { throw 'Empty installer' }
+      - name: Install, update and remove Flow Preview
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Invoke-Wait([string]$File) {
+            $p = Start-Process $File -ArgumentList '/silent' -PassThru
+            $null = $p.Handle
+            if (!$p.WaitForExit(120000)) { $p.Kill(); throw "$File did not finish" }
+            if ($p.ExitCode) { throw "$File exited with $($p.ExitCode)" }
+          }
+          $setup = (Get-Item dist/packages/Flow-Preview-Setup-*-x64.exe).FullName
+          $dir = "$env:LOCALAPPDATA\Programs\native\Flow Preview"
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\native.Flow.Preview_is1'
+          $menu = 'HKCU:\Software\Classes\Directory\Background\shell\native.Flow.Preview'
+          $send = "$env:APPDATA\Microsoft\Windows\SendTo\Flow Preview.lnk"
+          Invoke-Wait $setup
+          if (!(Test-Path "$dir\Flow.exe") -or !(Get-ItemProperty $key).DisplayVersion) { throw 'installation failed' }
+          if ((Get-ItemProperty "$menu\command").'(default)' -ne "`"$dir\Flow.exe`" --paste-here `"%V\.`"") { throw 'no folder menu command' }
+          if ((Get-ItemProperty $menu).'(default)' -ne 'Вставить через Flow') { throw 'the menu title lost its text' }
+          if (!(Test-Path -LiteralPath $send)) { throw 'no Send to link' }
+          Set-Content "$dir\user.txt" keep
+          Invoke-Wait $setup
+          if (!(Test-Path "$dir\Flow.exe")) { throw 'update failed' }
+          Invoke-Wait "$dir\Uninstall.exe"
+          if ((Test-Path "$dir\Flow.exe") -or (Test-Path $key) -or !(Test-Path "$dir\user.txt")) { throw 'uninstall failed' }
+          if ((Test-Path $menu) -or (Test-Path -LiteralPath $send)) { throw 'shell entries stayed' }
       - uses: actions/upload-artifact@v5
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
           name: preview-setup
           path: dist/packages/Flow-Preview-Setup-*-x64.exe
