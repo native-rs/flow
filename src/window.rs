@@ -110,7 +110,7 @@ pub fn run(queue: Queue) -> Result<(), Box<dyn std::error::Error>> {
                         });
                     let views=jobs.iter().filter(|j|!j.terminal()).chain(jobs.iter().rev().filter(|j|j.terminal()).take(100))
                 .map(|j|serde_json::json!({"id":j.id,"mode":j.spec.mode,"source":j.spec.sources.first(),"count":j.spec.sources.len(),"destination":j.spec.destination,
-                "sender":j.spec.sender,"canMerge":j.can_merge,"review":j.review,"archived":j.archived,"progress":j.progress(),"current":j.current,"error":j.message,"created":j.created,"speed":j.speed,"files":j.files}))
+                "sender":j.spec.sender,"canMerge":j.can_merge,"review":j.review,"archived":j.archived,"progress":j.progress(),"current":j.current,"error":j.message,"created":j.created,"speed":j.speed,"files":j.files,"copied":j.copied}))
                 .collect::<Vec<_>>();
                     if checked.elapsed() >= Duration::from_secs(1) {
                         checked = std::time::Instant::now();
@@ -503,7 +503,7 @@ impl Desktop {
             .h(px(56.))
             .rounded(px(4.))
             .overflow_hidden()
-            .bg(gpui_rgb(c.panel))
+            .bg(gpui_rgb(c.hover))
             .child(bars)
             .child(
                 div()
@@ -593,7 +593,7 @@ impl Desktop {
         );
         let speed = j["speed"].as_u64().unwrap_or(0);
         let files = j["files"].as_u64().unwrap_or(0);
-        let done = p["completed"].as_u64().unwrap_or(0) + p["skipped"].as_u64().unwrap_or(0);
+        let done = j["copied"].as_u64().unwrap_or(0);
         let share = if total == 0 {
             0.
         } else {

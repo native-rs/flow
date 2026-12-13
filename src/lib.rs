@@ -80,6 +80,9 @@ pub struct Job {
     pub current: String,
     pub speed: u64,
     pub files: usize,
+    /// Files of `files` already handled in this run.
+    #[serde(default)]
+    pub copied: usize,
     pub stage: Option<PathBuf>,
     pub target: Option<PathBuf>,
     pub choice: Option<Policy>,
@@ -220,6 +223,7 @@ impl Queue {
             current: String::new(),
             speed: 0,
             files: 0,
+            copied: 0,
             stage: None,
             target: None,
             choice: None,
