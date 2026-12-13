@@ -332,6 +332,21 @@ use native_ui::{Icon, gpui_kit::gpui_rgb};
 fn line() -> Div {
     div().flex().flex_wrap().gap(px(5.)).items_center()
 }
+const GRAPH_SAMPLES: usize = 64;
+fn active(job: &Value) -> bool {
+    job["archived"] != true
+        && !matches!(
+            job["progress"]["state"].as_str(),
+            Some("done" | "cancelled") | None
+        )
+}
+fn folder(path: &Value) -> String {
+    let path = std::path::Path::new(path.as_str().unwrap_or(""));
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
 fn mb(value: &Value) -> String {
     format!("{:.1}", value.as_u64().unwrap_or(0) as f64 / 1048576.)
 }
@@ -349,6 +364,37 @@ impl Desktop {
             self.act(json!({"ui":"mini"}), w, cx);
         }
         self.page = "no-search".into();
+        // The graph follows the transfer shown in the compact view.
+        let shown = update["apps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|j| active(j))
+            .cloned()
+            .unwrap_or_default();
+        if self.local["shown"] != shown["id"] {
+            self.local["shown"] = shown["id"].clone();
+            self.local["speeds"] = json!([]);
+            // A transfer that starts on its own (from Path or the menu) opens compact.
+            if shown["id"].is_string()
+                && self.local["mini"] != true
+                && update["draft"]["sources"]
+                    .as_array()
+                    .is_none_or(Vec::is_empty)
+            {
+                self.act(json!({"ui":"mini"}), w, cx);
+            }
+        }
+        if shown["progress"]["state"] == "running" {
+            let mut speeds: Vec<u64> =
+                serde_json::from_value(self.local["speeds"].take()).unwrap_or_default();
+            native_flow::compact::push_sample(
+                &mut speeds,
+                shown["speed"].as_u64().unwrap_or(0),
+                GRAPH_SAMPLES,
+            );
+            self.local["speeds"] = json!(speeds);
+        }
         self.data = update;
     }
     pub(crate) fn act(&mut self, a: Value, w: &mut Window, _: &mut Context<Self>) {
@@ -364,7 +410,7 @@ impl Desktop {
                 }
                 let old = &self.local["size"];
                 w.resize(if mini {
-                    gpui::size(px(440.), px(255.))
+                    gpui::size(px(440.), px(236.))
                 } else {
                     gpui::size(
                         px(old[0].as_f64().unwrap_or(810.) as f32),
@@ -403,6 +449,223 @@ impl Desktop {
             _ => {}
         }
     }
+    /// The compact view: one transfer, what is left, the speed graph.
+    fn compact(&mut self, cx: &mut Context<Self>) -> Div {
+        use native_flow::compact::{left, plural, size};
+        let c = self.theme.tokens.colors;
+        let jobs: Vec<&Value> = self.data["apps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|j| active(j))
+            .collect();
+        let more = self.button("more", "Подробнее", false, json!({"ui":"mini"}), cx);
+        let mut view = div().flex_1().flex().flex_col().p(px(16.)).gap(px(8.));
+        let Some(j) = jobs.first() else {
+            // Nothing is running: show the result of the last transfer.
+            let last = self.data["apps"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|j| j["progress"]["state"] == "done");
+            let mut foot = line().child(div().flex_1());
+            view = match last {
+                Some(j) => {
+                    let files = j["files"].as_u64().unwrap_or(0);
+                    let verb = if j["mode"] == "move" {
+                        "Перенесено"
+                    } else {
+                        "Скопировано"
+                    };
+                    let title = if files > 0 {
+                        format!(
+                            "{verb}: {files} {}",
+                            plural(files, ["файл", "файла", "файлов"])
+                        )
+                    } else {
+                        verb.to_owned()
+                    };
+                    foot = foot.child(self.button(
+                        "open-last",
+                        if self.data["path"] == true {
+                            "Открыть в Path"
+                        } else {
+                            "Открыть папку"
+                        },
+                        true,
+                        json!({"cmd":"open","id":j["id"]}),
+                        cx,
+                    ));
+                    view.child(self.heading(title))
+                        .child(self.caption(format!(
+                            "{}  →  {}   {}",
+                            folder(&j["source"]),
+                            folder(&j["destination"]),
+                            size(j["progress"]["total"].as_u64().unwrap_or(0))
+                        )))
+                        .child(self.theme.progress(1.))
+                }
+                None => view
+                    .child(self.heading("Передач нет"))
+                    .child(self.caption("Перетащите файлы в окно или вставьте их   Ctrl+V")),
+            };
+            return view.child(div().flex_1()).child(foot.child(more));
+        };
+        let id = j["id"].as_str().unwrap_or("");
+        let p = &j["progress"];
+        let state = p["state"].as_str().unwrap_or("");
+        let (bytes, total) = (
+            p["bytes"].as_u64().unwrap_or(0),
+            p["total"].as_u64().unwrap_or(0),
+        );
+        let speed = j["speed"].as_u64().unwrap_or(0);
+        let files = j["files"].as_u64().unwrap_or(0);
+        let done = p["completed"].as_u64().unwrap_or(0) + p["skipped"].as_u64().unwrap_or(0);
+        let share = if total == 0 {
+            0.
+        } else {
+            (bytes as f64 / total as f64).clamp(0., 1.)
+        };
+        let moving = j["mode"] == "move";
+        let title = match state {
+            "scanning" => "Подготовка".to_owned(),
+            "queued" => "В очереди".to_owned(),
+            "paused" => "Пауза".to_owned(),
+            "conflict" => "Имя занято".to_owned(),
+            "confirm" => "Копия проверена".to_owned(),
+            "verifying" => "Проверка копии".to_owned(),
+            "finishing" => "Завершение".to_owned(),
+            "failed" => "Требуется проверка".to_owned(),
+            _ if files > 0 => format!(
+                "{} {files} {}",
+                if moving {
+                    "Перенос"
+                } else {
+                    "Копирование"
+                },
+                plural(files, ["файла", "файлов", "файлов"])
+            ),
+            _ if moving => "Перенос".to_owned(),
+            _ => "Копирование".to_owned(),
+        };
+        let route = format!("{}  →  {}", folder(&j["source"]), folder(&j["destination"]));
+        let detail = match state {
+            "running" | "paused" | "verifying" => left(
+                files.saturating_sub(done),
+                total.saturating_sub(bytes),
+                speed,
+            ),
+            "scanning" | "queued" | "finishing" => String::new(),
+            _ => j["error"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .or(j["current"].as_str())
+                .unwrap_or("")
+                .to_owned(),
+        };
+
+        // Speed graph: one bar per sample, the newest on the right edge of the progress.
+        let speeds: Vec<u64> = self.local["speeds"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_u64)
+            .collect();
+        let peak = speeds.iter().copied().max().unwrap_or(0).max(1) as f32;
+        let mut bars = div().absolute().inset_0().flex().items_end().gap(px(1.));
+        for _ in speeds.len()..GRAPH_SAMPLES {
+            bars = bars.child(div().flex_1());
+        }
+        for sample in &speeds {
+            bars = bars.child(
+                div()
+                    .flex_1()
+                    .h(gpui::relative((*sample as f32 / peak).max(0.04)))
+                    .rounded_t(px(1.))
+                    .bg(gpui_rgb(if state == "running" {
+                        c.action
+                    } else {
+                        c.muted
+                    })),
+            );
+        }
+        let graph = div()
+            .relative()
+            .h(px(44.))
+            .border_b_1()
+            .border_color(gpui_rgb(c.rule))
+            .child(bars);
+
+        let mut commands = line();
+        for (action, label, allowed) in [
+            (
+                "pause",
+                "Пауза",
+                matches!(state, "queued" | "scanning" | "running" | "verifying"),
+            ),
+            (
+                "resume",
+                if state == "confirm" {
+                    "Удалить исходники"
+                } else {
+                    "Продолжить"
+                },
+                j["review"] != true && matches!(state, "confirm" | "failed" | "paused"),
+            ),
+            ("skip", "Пропустить", state == "conflict"),
+            ("keep", "Оставить оба", state == "conflict"),
+            (
+                "merge",
+                "Объединить",
+                state == "conflict" && j["canMerge"] == true,
+            ),
+            (
+                "cancel",
+                "Отменить",
+                j["review"] != true && state != "finishing",
+            ),
+        ] {
+            if allowed {
+                commands = commands.child(self.button(
+                    format!("{id}-{action}"),
+                    label,
+                    false,
+                    json!({"cmd":"update","id":id,"action":action}),
+                    cx,
+                ));
+            }
+        }
+        if jobs.len() > 1 {
+            let waiting = jobs.len() as u64 - 1;
+            commands = commands.child(self.caption(format!("и ещё {waiting} в очереди")));
+        }
+        view = view
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap(px(8.))
+                    .child(self.heading(title).flex_1().min_w_0().truncate())
+                    .child(self.heading(format!("{:.0} %", share * 100.))),
+            )
+            .child(self.caption(route))
+            .child(graph)
+            .child(self.theme.progress(share as f32))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .child(self.caption(detail).flex_1().min_w_0())
+                    .child(self.caption(if state == "running" {
+                        format!("{}/с", size(speed))
+                    } else {
+                        String::new()
+                    })),
+            )
+            .child(div().flex_1())
+            .child(commands.child(div().flex_1()).child(more));
+        view
+    }
     pub(crate) fn draw(
         &mut self,
         shell: Div,
@@ -424,17 +687,16 @@ impl Desktop {
                 .child(self.button("folder", "Папка", false, json!({"cmd":"folder"}), cx))
                 .child(self.button("paste", "Вставить", false, json!({"cmd":"paste"}), cx));
         }
-        head = head.child(self.button(
-            "mini",
-            if mini {
-                "Развернуть"
-            } else {
-                "Мини"
-            },
-            mini,
-            json!({"ui":"mini"}),
-            cx,
-        ));
+        head = head.child(self.button("mini", "Компактно", mini, json!({"ui":"mini"}), cx));
+        let shell = shell.on_drop(cx.listener(|this, files: &gpui::ExternalPaths, w, cx| {
+            if this.local["mini"] == true {
+                this.act(json!({"ui":"mini"}), w, cx)
+            }
+            (this.send)(json!({"cmd":"drop","paths":files.paths()}));
+        }));
+        if mini {
+            return shell.child(self.compact(cx));
+        }
         let mut pane = self.panel();
         if !mini {
             let mut box_ = div().px(px(10.)).py(px(8.)).flex().flex_col().gap(px(6.));
@@ -684,18 +946,9 @@ impl Desktop {
                     .child(self.caption("Очередь пуста")),
             )
         }
-        shell
-            .on_drop(cx.listener(|this, files: &gpui::ExternalPaths, w, cx| {
-                if this.local["mini"] == true {
-                    this.act(json!({"ui":"mini"}), w, cx)
-                }
-                (this.send)(json!({"cmd":"drop","paths":files.paths()}));
-            }))
-            .child(head)
-            .child(pane)
-            .child(self.theme.status_bar(
-                self.data["message"].as_str().unwrap_or("").to_string(),
-                "Ctrl+M",
-            ))
+        shell.child(head).child(pane).child(self.theme.status_bar(
+            self.data["message"].as_str().unwrap_or("").to_string(),
+            "Ctrl+M",
+        ))
     }
 }

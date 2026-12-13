@@ -11,6 +11,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
+pub mod compact;
 pub mod transfer;
 
 pub fn clock() -> u64 {
