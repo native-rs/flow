@@ -1,0 +1,29 @@
+{
+  "id": "native.flow",
+  "name": "Flow",
+  "version": "0.0.0",
+  "summary": "Копирование и перенос файлов",
+  "exe": "Flow.exe",
+  "dir": "native\\Flow Preview",
+  "arp": "native.Flow.Preview_is1",
+  "display": "Flow Preview",
+  "register": ["--native-register"],
+  "obsolete": ["WebView2Loader.dll"],
+  "registry": [
+    {
+      "key": "Software\\Classes\\Directory\\Background\\shell\\native.Flow.Preview",
+      "value": "Вставить через Flow"
+    },
+    {
+      "key": "Software\\Classes\\Directory\\Background\\shell\\native.Flow.Preview",
+      "name": "Icon",
+      "value": "{app}\\Flow.exe"
+    },
+    {
+      "key": "Software\\Classes\\Directory\\Background\\shell\\native.Flow.Preview\\command",
+      "value": "\"{app}\\Flow.exe\" --paste-here \"%V\\.\""
+    }
+  ],
+  "keys": ["Software\\Classes\\Directory\\Background\\shell\\native.Flow.Preview"],
+  "links": [{ "place": "send_to", "name": "Flow Preview", "arguments": "--send-to" }]
+}
