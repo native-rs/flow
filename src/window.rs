@@ -382,8 +382,13 @@ impl Desktop {
         if self.local["shown"] != shown["id"] {
             self.local["shown"] = shown["id"].clone();
             self.local["speeds"] = json!([]);
-            // A transfer that starts on its own (from Path or the menu) opens compact.
+            // A new transfer that starts on its own (from Path or the menu) opens compact;
+            // falling back to one already in the queue leaves the window as it is.
+            let known = self.data["apps"]
+                .as_array()
+                .is_some_and(|jobs| jobs.iter().any(|j| j["id"] == shown["id"]));
             if shown["id"].is_string()
+                && !known
                 && self.local["mini"] != true
                 && update["draft"]["sources"]
                     .as_array()
