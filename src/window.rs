@@ -340,6 +340,19 @@ fn active(job: &Value) -> bool {
             Some("done" | "cancelled") | None
         )
 }
+/// The transfer the compact view follows: the running one, else the first that waits.
+fn shown(data: &Value) -> Option<&Value> {
+    let jobs = || {
+        data["apps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|j| active(j))
+    };
+    jobs()
+        .find(|j| j["progress"]["state"] == "running")
+        .or_else(|| jobs().next())
+}
 fn folder(path: &Value) -> String {
     let path = std::path::Path::new(path.as_str().unwrap_or(""));
     path.file_name().map_or_else(
@@ -365,13 +378,7 @@ impl Desktop {
         }
         self.page = "no-search".into();
         // The graph follows the transfer shown in the compact view.
-        let shown = update["apps"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|j| active(j))
-            .cloned()
-            .unwrap_or_default();
+        let shown = shown(&update).cloned().unwrap_or_default();
         if self.local["shown"] != shown["id"] {
             self.local["shown"] = shown["id"].clone();
             self.local["speeds"] = json!([]);
@@ -461,7 +468,7 @@ impl Desktop {
             .collect();
         let more = self.button("more", "Подробнее", false, json!({"ui":"mini"}), cx);
         let mut view = div().flex_1().flex().flex_col().p(px(16.)).gap(px(8.));
-        let Some(j) = jobs.first() else {
+        let Some(j) = shown(&self.data) else {
             // Nothing is running: show the result of the last transfer.
             let last = self.data["apps"]
                 .as_array()
