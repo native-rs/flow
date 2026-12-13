@@ -449,7 +449,13 @@ impl Desktop {
     pub(crate) fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         let ctrl = e.keystroke.modifiers.control;
         match e.keystroke.key.as_str() {
-            "v" if ctrl => (self.send)(json!({"cmd":"paste"})),
+            "v" if ctrl => {
+                // The pasted files need a destination, which is chosen in the full window.
+                if self.local["mini"] == true {
+                    self.act(json!({"ui":"mini"}), w, cx)
+                }
+                (self.send)(json!({"cmd":"paste"}))
+            }
             "m" if ctrl => self.act(json!({"ui":"mini"}), w, cx),
             "escape" if self.local["mini"] == true => self.act(json!({"ui":"mini"}), w, cx),
             "escape" => self.local["clear"] = json!(false),
