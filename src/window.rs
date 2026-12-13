@@ -328,7 +328,10 @@ pub(super) fn clipboard_files() -> io::Result<Vec<PathBuf>> {
     }
 }
 
-use native_ui::{Icon, gpui_kit::gpui_rgb};
+use native_ui::{
+    Icon,
+    gpui_kit::{gpui_rgb, gpui_rgba},
+};
 fn line() -> Div {
     div().flex().flex_wrap().gap(px(5.)).items_center()
 }
@@ -472,39 +475,61 @@ impl Desktop {
     fn graph(&self, id: &Value, share: f32, live: bool, label: String) -> Div {
         let c = self.theme.tokens.colors;
         // The samples belong to one transfer; any other is drawn as a plain fill.
-        let mut speeds: Vec<u64> = self.local["speeds"]
+        let speeds: Vec<u64> = self.local["speeds"]
             .as_array()
             .into_iter()
             .flatten()
             .filter(|_| self.local["shown"] == *id)
             .filter_map(Value::as_u64)
             .collect();
-        if speeds.is_empty() {
-            speeds.push(1);
-        }
-        let peak = speeds.iter().copied().max().unwrap_or(0).max(1) as f32;
-        let mut bars = div()
-            .h_full()
-            .w(gpui::relative(share.clamp(0., 1.)))
-            .flex()
-            .items_end()
-            .overflow_hidden();
-        for sample in speeds {
-            bars = bars.child(
-                div()
-                    .flex_1()
-                    .h(gpui::relative((sample as f32 / peak * 0.8).max(0.06)))
-                    .bg(gpui_rgb(if live { c.action } else { c.muted }))
-                    .opacity(0.6),
-            );
-        }
+        let ink = if live { c.action } else { c.muted };
+        let (line, fill) = (gpui_rgb(ink), gpui_rgba(ink, 0x26));
+        let share = share.clamp(0., 1.);
+        let curve = gpui::canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| {
+                let (x, y) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+                let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+                let points: Vec<gpui::Point<gpui::Pixels>> =
+                    native_flow::compact::curve(&speeds, w * share, h)
+                        .into_iter()
+                        .map(|(px_, py)| gpui::point(px(x + px_), px(y + py)))
+                        .collect();
+                // Quadratic segments through the midpoints give a line without corners.
+                let trace = |path: &mut gpui::PathBuilder| {
+                    for pair in points[1..].windows(2) {
+                        let mid =
+                            gpui::point((pair[0].x + pair[1].x) / 2., (pair[0].y + pair[1].y) / 2.);
+                        path.curve_to(mid, pair[0]);
+                    }
+                    path.line_to(points[points.len() - 1]);
+                };
+                let mut area = gpui::PathBuilder::fill();
+                area.move_to(gpui::point(px(x), px(y + h)));
+                area.line_to(points[0]);
+                trace(&mut area);
+                area.line_to(gpui::point(px(x + w * share), px(y + h)));
+                area.close();
+                if let Ok(area) = area.build() {
+                    window.paint_path(area, fill);
+                }
+                let mut stroke = gpui::PathBuilder::stroke(px(1.5));
+                stroke.move_to(points[0]);
+                trace(&mut stroke);
+                if let Ok(stroke) = stroke.build() {
+                    window.paint_path(stroke, line);
+                }
+            },
+        )
+        .absolute()
+        .size_full();
         div()
             .relative()
             .h(px(56.))
             .rounded(px(4.))
             .overflow_hidden()
             .bg(gpui_rgb(c.hover))
-            .child(bars)
+            .child(curve)
             .child(
                 div()
                     .absolute()

@@ -73,6 +73,33 @@ pub fn push_sample(samples: &mut Vec<u64>, speed: u64, keep: usize) {
     }
 }
 
+/// Points of the speed curve inside a `width` × `height` box, left to right, y growing down.
+/// Samples are averaged with their neighbours so a throttled copy does not draw a saw.
+pub fn curve(samples: &[u64], width: f32, height: f32) -> Vec<(f32, f32)> {
+    if samples.len() < 2 {
+        return vec![(0., height / 2.), (width, height / 2.)];
+    }
+    let smooth: Vec<f32> = (0..samples.len())
+        .map(|i| {
+            let near = &samples[i.saturating_sub(2)..(i + 3).min(samples.len())];
+            near.iter().sum::<u64>() as f32 / near.len() as f32
+        })
+        .collect();
+    let peak = smooth.iter().copied().fold(1., f32::max);
+    let step = width / (smooth.len() - 1) as f32;
+    smooth
+        .iter()
+        .enumerate()
+        // The peak stays a fifth below the top edge, an idle copy two pixels above the bottom.
+        .map(|(i, v)| {
+            (
+                i as f32 * step,
+                height - 2. - v / peak * (height * 0.8 - 2.),
+            )
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,5 +147,16 @@ mod tests {
             push_sample(&mut samples, speed, 4);
         }
         assert_eq!(samples, [6, 7, 8, 9]);
+    }
+
+    #[test]
+    fn the_curve_spans_the_box_and_stays_inside() {
+        assert_eq!(curve(&[], 100., 50.), [(0., 25.), (100., 25.)]);
+        let points = curve(&[0, 10, 0, 10, 0, 10, 40], 120., 50.);
+        assert_eq!(points.len(), 7);
+        assert_eq!((points[0].0, points[6].0), (0., 120.));
+        assert!(points.iter().all(|(_, y)| (10. ..=48.).contains(y)));
+        // Neighbouring samples are averaged: the saw 0, 10, 0, 10 does not reach the bottom.
+        assert!(points[2].1 < 48.);
     }
 }
