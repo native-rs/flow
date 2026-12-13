@@ -469,12 +469,14 @@ impl Desktop {
     }
     /// The speed graph doubles as the progress bar, the way the Windows copy dialog draws it:
     /// the samples fill the box from the left up to `share`, `label` sits in its corner.
-    fn graph(&self, share: f32, live: bool, label: String) -> Div {
+    fn graph(&self, id: &Value, share: f32, live: bool, label: String) -> Div {
         let c = self.theme.tokens.colors;
+        // The samples belong to one transfer; any other is drawn as a plain fill.
         let mut speeds: Vec<u64> = self.local["speeds"]
             .as_array()
             .into_iter()
             .flatten()
+            .filter(|_| self.local["shown"] == *id)
             .filter_map(Value::as_u64)
             .collect();
         if speeds.is_empty() {
@@ -570,6 +572,7 @@ impl Desktop {
                             size(j["progress"]["total"].as_u64().unwrap_or(0))
                         )))
                         .child(self.graph(
+                            &j["id"],
                             if done { 1. } else { share as f32 },
                             done,
                             String::new(),
@@ -635,6 +638,7 @@ impl Desktop {
         };
 
         let graph = self.graph(
+            &j["id"],
             share as f32,
             state == "running",
             if state == "running" {
