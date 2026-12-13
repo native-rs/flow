@@ -145,6 +145,32 @@ fn main() {
         );
         assert!(scratch.path().join("Данные/Пусто").is_dir());
     }
+    // For the window pictures: leave one slow copy running after this program exits.
+    if std::env::var_os("FLOW_TEST_HOLD").is_some() {
+        let hold = temp.keep();
+        let big = hold.join("Архив 2026");
+        fs::create_dir_all(&big).unwrap();
+        for n in 1..=12 {
+            fs::write(big.join(format!("часть {n}.bin")), &bytes).unwrap();
+        }
+        fs::create_dir_all(hold.join("Диск")).unwrap();
+        q.set_limit(1).unwrap();
+        let id = uid();
+        let req = request(
+            "native.path",
+            Action::TransferSubmit {
+                mode: TransferMode::Copy,
+                sources: vec![big.to_str().unwrap().into()],
+                destination: hold.join("Диск").to_str().unwrap().into(),
+                operation_id: id.clone(),
+                conflict: ConflictPolicy::Ask,
+            },
+        )
+        .unwrap();
+        assert_eq!(flow::call(&c, &req).unwrap().status, Status::Accepted);
+        wait(&id, "running");
+        thread::sleep(Duration::from_secs(3));
+    }
     println!("Transfer, verification, status, collision, cancellation, merge and resume passed.");
 }
 #[cfg(not(windows))]

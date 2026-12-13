@@ -352,6 +352,7 @@ impl Worker<'_> {
                 ensure_dir(&out)?;
             } else {
                 self.copy_file(j, item, &out, &mut a, &mut b)?;
+                j.copied += 1;
             }
         }
         if self.scan(j, &p.src)?.entries != p.entries {
@@ -424,7 +425,10 @@ impl Worker<'_> {
             plans.push(plan);
         }
         j.files = files;
+        let mut handled = 0;
+        j.copied = 0;
         for p in plans {
+            handled += p.entries.iter().filter(|e| !e.dir).count();
             j.current = p.src.file_name().unwrap().to_string_lossy().into_owned();
             let mut target = dest.join(p.src.file_name().unwrap());
             j.can_merge = false;
@@ -443,6 +447,7 @@ impl Worker<'_> {
                             j.cursor += 1;
                             j.choice = None;
                             j.skipped += 1;
+                            j.copied = handled;
                             j.committed += p.size;
                             j.bytes = j.committed;
                             self.queue.save(j)?;
@@ -492,6 +497,7 @@ impl Worker<'_> {
             j.cursor += 1;
             j.choice = None;
             j.completed += 1;
+            j.copied = handled;
             j.committed += p.size;
             j.bytes = j.committed;
             self.queue.save(j)?;
