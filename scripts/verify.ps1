@@ -42,6 +42,7 @@ function Save-Window($app,$name){
     $im.Dispose()
 }
 try {
+  $env:FLOW_TEST_HOLD='1'
   & ./target/release/examples/verify.exe
   if ($LASTEXITCODE){throw 'integration failed'}
   $app=Get-Process Flow | Where-Object Path -eq $env:FLOW_TEST_EXE | Select-Object -First 1
@@ -51,6 +52,8 @@ try {
   if (!$show.WaitForExit(9000) -or $show.ExitCode) { throw 'queue activation failed' }
   $instances = @(Get-Process Flow | Where-Object Path -eq $env:FLOW_TEST_EXE)
   if ($instances.Count -ne 1 -or $instances[0].Id -ne $originalId) { throw 'expected the original Flow window' }
+  Save-Window $app 'compact-running'
+  Start-Sleep 14
   Save-Window $app 'desktop'
 } finally {
   Get-Process Flow -ErrorAction SilentlyContinue | Where-Object Path -eq $env:FLOW_TEST_EXE | ForEach-Object {

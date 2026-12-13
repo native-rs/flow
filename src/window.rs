@@ -379,7 +379,8 @@ impl Desktop {
         self.page = "no-search".into();
         // The graph follows the transfer shown in the compact view.
         let shown = shown(&update).cloned().unwrap_or_default();
-        if self.local["shown"] != shown["id"] {
+        // The graph stays after the transfer ends and starts over with the next one.
+        if shown["id"].is_string() && self.local["shown"] != shown["id"] {
             self.local["shown"] = shown["id"].clone();
             self.local["speeds"] = json!([]);
             // A new transfer that starts on its own (from Path or the menu) opens compact;
@@ -387,8 +388,7 @@ impl Desktop {
             let known = self.data["apps"]
                 .as_array()
                 .is_some_and(|jobs| jobs.iter().any(|j| j["id"] == shown["id"]));
-            if shown["id"].is_string()
-                && !known
+            if !known
                 && self.local["mini"] != true
                 && update["draft"]["sources"]
                     .as_array()
@@ -422,7 +422,7 @@ impl Desktop {
                 }
                 let old = &self.local["size"];
                 w.resize(if mini {
-                    gpui::size(px(440.), px(236.))
+                    gpui::size(px(440.), px(212.))
                 } else {
                     gpui::size(
                         px(old[0].as_f64().unwrap_or(810.) as f32),
@@ -467,10 +467,53 @@ impl Desktop {
             _ => {}
         }
     }
+    /// The speed graph doubles as the progress bar, the way the Windows copy dialog draws it:
+    /// the samples fill the box from the left up to `share`, `label` sits in its corner.
+    fn graph(&self, share: f32, live: bool, label: String) -> Div {
+        let c = self.theme.tokens.colors;
+        let mut speeds: Vec<u64> = self.local["speeds"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_u64)
+            .collect();
+        if speeds.is_empty() {
+            speeds.push(1);
+        }
+        let peak = speeds.iter().copied().max().unwrap_or(0).max(1) as f32;
+        let mut bars = div()
+            .h_full()
+            .w(gpui::relative(share.clamp(0., 1.)))
+            .flex()
+            .items_end()
+            .overflow_hidden();
+        for sample in speeds {
+            bars = bars.child(
+                div()
+                    .flex_1()
+                    .h(gpui::relative((sample as f32 / peak * 0.8).max(0.06)))
+                    .bg(gpui_rgb(if live { c.action } else { c.muted }))
+                    .opacity(0.6),
+            );
+        }
+        div()
+            .relative()
+            .h(px(56.))
+            .rounded(px(4.))
+            .overflow_hidden()
+            .bg(gpui_rgb(c.panel))
+            .child(bars)
+            .child(
+                div()
+                    .absolute()
+                    .top(px(4.))
+                    .right(px(8.))
+                    .child(self.caption(label)),
+            )
+    }
     /// The compact view: one transfer, what is left, the speed graph.
     fn compact(&mut self, cx: &mut Context<Self>) -> Div {
         use native_flow::compact::{left, plural, size};
-        let c = self.theme.tokens.colors;
         let jobs: Vec<&Value> = self.data["apps"]
             .as_array()
             .into_iter()
@@ -526,7 +569,11 @@ impl Desktop {
                             folder(&j["destination"]),
                             size(j["progress"]["total"].as_u64().unwrap_or(0))
                         )))
-                        .child(self.theme.progress(if done { 1. } else { share as f32 }))
+                        .child(self.graph(
+                            if done { 1. } else { share as f32 },
+                            done,
+                            String::new(),
+                        ))
                 }
                 None => view
                     .child(self.heading("Передач нет"))
@@ -587,37 +634,15 @@ impl Desktop {
                 .to_owned(),
         };
 
-        // Speed graph: one bar per sample, the newest on the right edge of the progress.
-        let speeds: Vec<u64> = self.local["speeds"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_u64)
-            .collect();
-        let peak = speeds.iter().copied().max().unwrap_or(0).max(1) as f32;
-        let mut bars = div().absolute().inset_0().flex().items_end().gap(px(1.));
-        for _ in speeds.len()..GRAPH_SAMPLES {
-            bars = bars.child(div().flex_1());
-        }
-        for sample in &speeds {
-            bars = bars.child(
-                div()
-                    .flex_1()
-                    .h(gpui::relative((*sample as f32 / peak).max(0.04)))
-                    .rounded_t(px(1.))
-                    .bg(gpui_rgb(if state == "running" {
-                        c.action
-                    } else {
-                        c.muted
-                    })),
-            );
-        }
-        let graph = div()
-            .relative()
-            .h(px(44.))
-            .border_b_1()
-            .border_color(gpui_rgb(c.rule))
-            .child(bars);
+        let graph = self.graph(
+            share as f32,
+            state == "running",
+            if state == "running" {
+                format!("{}/с", size(speed))
+            } else {
+                String::new()
+            },
+        );
 
         let mut commands = line();
         for (action, label, allowed) in [
@@ -673,18 +698,7 @@ impl Desktop {
             )
             .child(self.caption(route))
             .child(graph)
-            .child(self.theme.progress(share as f32))
-            .child(
-                div()
-                    .flex()
-                    .gap(px(8.))
-                    .child(self.caption(detail).flex_1().min_w_0())
-                    .child(self.caption(if state == "running" {
-                        format!("{}/с", size(speed))
-                    } else {
-                        String::new()
-                    })),
-            )
+            .child(self.caption(detail))
             .child(div().flex_1())
             .child(commands.child(div().flex_1()).child(more));
         view
