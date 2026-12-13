@@ -601,7 +601,7 @@ impl Desktop {
             .h(px(56.))
             .rounded(px(4.))
             .overflow_hidden()
-            .bg(gpui_rgb(c.hover))
+            .bg(gpui_rgb(c.pressed))
             .child(curve)
             .child(
                 div()
@@ -662,12 +662,12 @@ impl Desktop {
                     }
                     let share = j["progress"]["bytes"].as_f64().unwrap_or(0.)
                         / j["progress"]["total"].as_f64().unwrap_or(1.).max(1.);
+                    let total = j["progress"]["total"].as_u64().unwrap_or(0);
                     view.child(self.heading(title))
                         .child(self.caption(format!(
-                            "{}  →  {}   {}",
+                            "{}  →  {}",
                             folder(&j["source"]),
                             folder(&j["destination"]),
-                            size(j["progress"]["total"].as_u64().unwrap_or(0))
                         )))
                         .child(self.graph(
                             &j["id"],
@@ -675,6 +675,16 @@ impl Desktop {
                             done,
                             String::new(),
                         ))
+                        // The line under the graph keeps its place from the running view.
+                        .child(self.caption(if done {
+                            format!("Готово · {}", size(total))
+                        } else {
+                            format!(
+                                "Остановлено на {} из {}",
+                                size(j["progress"]["bytes"].as_u64().unwrap_or(0)),
+                                size(total)
+                            )
+                        }))
                 }
                 None => view
                     .child(self.heading("Передач нет"))
