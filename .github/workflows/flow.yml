@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 env:
-  NATIVE_SETUP_REV: 2854a4a754d070db15866ab7317e60e39a7a9147
+  NATIVE_SETUP_REV: 429b778c701669deb32c66d62348a8d32219d57e
 jobs:
   engine:
     runs-on: ubuntu-latest

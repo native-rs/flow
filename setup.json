@@ -9,6 +9,7 @@
   "display": "Flow Preview",
   "register": ["--native-register"],
   "obsolete": ["WebView2Loader.dll"],
+  "patient": true,
   "registry": [
     {
       "key": "Software\\Classes\\Directory\\Background\\shell\\native.Flow.Preview",
