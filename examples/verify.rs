@@ -150,7 +150,7 @@ fn main() {
         let hold = temp.keep();
         let big = hold.join("Архив 2026");
         fs::create_dir_all(&big).unwrap();
-        for n in 1..=6 {
+        for n in 1..=12 {
             fs::write(big.join(format!("часть {n}.bin")), &bytes).unwrap();
         }
         fs::create_dir_all(hold.join("Диск")).unwrap();

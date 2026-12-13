@@ -57,7 +57,7 @@ try {
   New-Item -ItemType Directory -Force frames | Out-Null
   $rect = New-Object FlowShot+Box
   [void][FlowShot]::GetWindowRect($app.MainWindowHandle,[ref]$rect)
-  foreach ($n in 0..59) {
+  foreach ($n in 0..89) {
     $im=New-Object Drawing.Bitmap(($rect.r-$rect.l),($rect.b-$rect.t))
     $g=[Drawing.Graphics]::FromImage($im)
     $g.CopyFromScreen($rect.l,$rect.t,0,0,$im.Size)
@@ -65,7 +65,7 @@ try {
     $g.Dispose(); $im.Dispose()
     Start-Sleep -Milliseconds 50
   }
-  Start-Sleep 10
+  Start-Sleep 22
   Save-Window $app 'desktop'
 } finally {
   Get-Process Flow -ErrorAction SilentlyContinue | Where-Object Path -eq $env:FLOW_TEST_EXE | ForEach-Object {
