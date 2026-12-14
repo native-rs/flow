@@ -1395,14 +1395,12 @@ impl FlowView {
             list = list.child(block.child(cmds));
         }
 
-        let body: Div = if count == 0 {
-            div().flex_1().min_h_0().child(Empty::new("Очередь пуста"))
+        let mut inner = div().flex().flex_col().child(draft_box);
+        if count == 0 {
+            inner = inner.child(Empty::new("Очередь пуста"));
         } else {
-            div()
-                .flex_1()
-                .min_h_0()
-                .child(Scroll::new("flow-queue").child(list))
-        };
+            inner = inner.child(list);
+        }
 
         div()
             .flex_1()
@@ -1410,8 +1408,7 @@ impl FlowView {
             .flex()
             .flex_col()
             .child(toolbar)
-            .child(draft_box)
-            .child(body)
+            .child(Scroll::new("flow-queue").child(inner))
     }
 }
 
