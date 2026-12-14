@@ -85,6 +85,8 @@ impl Desktop {
             .left_0()
             .right_0()
             .h(px(CAPTION_HEIGHT))
+            .text_color(gpui_rgb(c.ink))
+            .font_family(self.theme.tokens.typography.family)
             .flex()
             .items_center()
             .child(
