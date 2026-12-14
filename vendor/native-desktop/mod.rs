@@ -263,10 +263,11 @@ impl Desktop {
 }
 impl Render for Desktop {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let shell = self
-            .theme
-            .window_surface()
-            .bg(gpui_rgb(self.theme.tokens.colors.canvas))
+        let mut shell = self.theme.window_surface();
+        if !translucent() {
+            shell = shell.bg(gpui_rgb(self.theme.tokens.colors.canvas));
+        }
+        let shell = shell
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
                 if e.keystroke.modifiers.control
@@ -286,6 +287,51 @@ impl Render for Desktop {
             }));
         self.draw(shell, w, cx)
     }
+}
+/// Whether the window sits on Mica: Windows has the material (11 22H2 and later) and its
+/// "Transparency effects" switch is on. Otherwise the canvas is opaque, as in Path.
+fn translucent() -> bool {
+    use windows_sys::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
+    };
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    fn read(root: HKEY, key: &str, name: &str, kind: u32, out: &mut [u16; 16]) -> bool {
+        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<_>>();
+        let mut len = 32u32;
+        unsafe {
+            RegGetValueW(
+                root,
+                wide(key).as_ptr(),
+                wide(name).as_ptr(),
+                kind,
+                std::ptr::null_mut(),
+                out.as_mut_ptr().cast(),
+                &mut len,
+            ) == 0
+        }
+    }
+    *ON.get_or_init(|| {
+        let mut build = [0u16; 16];
+        let mut effects = [0u16; 16];
+        let has_mica = read(
+            HKEY_LOCAL_MACHINE,
+            r"SOFTWARE\Microsoft\Windows NT\CurrentVersion",
+            "CurrentBuildNumber",
+            RRF_RT_REG_SZ,
+            &mut build,
+        ) && String::from_utf16_lossy(&build)
+            .trim_end_matches('\0')
+            .parse::<u32>()
+            .is_ok_and(|n| n >= 22621);
+        let effects_off = read(
+            HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            "EnableTransparency",
+            RRF_RT_REG_DWORD,
+            &mut effects,
+        ) && effects[0] == 0 && effects[1] == 0;
+        has_mica && !effects_off
+    })
 }
 pub fn open(
     name: &'static str,
@@ -323,6 +369,12 @@ pub fn open(
                 cx,
             ))),
             window_min_size: Some(size(px(minimum.0), px(minimum.1))),
+            // The canvas is a tint over Mica, as in Path.
+            window_background: if translucent() {
+                WindowBackgroundAppearance::MicaAltBackdrop
+            } else {
+                WindowBackgroundAppearance::Opaque
+            },
             ..Default::default()
         };
         let opened = cx.open_window(options, move |w, cx| {
