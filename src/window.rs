@@ -1,14 +1,35 @@
 use super::*;
-use crate::desktop::{self, Desktop};
-use gpui::{Context, Div, IntoElement, KeyDownEvent, Window, div, prelude::*, px};
+use gpui::{
+    App, Context, Div, ExternalPaths, IntoElement, KeyDownEvent, Render, SharedString, Window, div,
+    prelude::*, px,
+};
 use native_bridge::instance::SingleInstance;
+use native_contracts::{ConflictPolicy, TransferMode};
+use native_flow::{Spec, uid};
+use native_ui::{
+    Icon, Profile, ThemeMode,
+    gpui_kit::{
+        Button, Empty, Frame, NativeTheme, Progress, Scroll, WindowSpec, dip, gpui_rgb, gpui_rgba,
+        icon_in, init, open_window,
+    },
+};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    path::PathBuf,
     ptr::{null, null_mut},
-    sync::mpsc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::Duration,
 };
 use windows_sys::{Win32::UI::WindowsAndMessaging::*, w};
+
+type SendAction = Arc<dyn Fn(Value) + Send + Sync>;
+
 pub fn run(queue: Queue) -> Result<(), Box<dyn std::error::Error>> {
     let _guard = match SingleInstance::acquire(&ID[7..]) {
         Ok(g) => g,
@@ -47,112 +68,120 @@ pub fn run(queue: Queue) -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     });
-    desktop::open(
-        "native. / Flow",
-        (810., 560.),
-        (404., 208.),
-        false,
-        "",
-        Box::new(move |target| {
-            let (send, events) = mpsc::sync_channel::<Command>(32);
-            let (publish, updates) = async_channel::bounded::<Value>(8);
-            std::thread::spawn(move || {
-                let mut draft = Draft::default();
-                let mut last = Value::Null;
-                let mut current = None;
 
-                let mut core = native_contracts::core::preferences(ID);
-                let mut checked = std::time::Instant::now();
-                let mut message = String::new();
-                while !closed.load(Ordering::Relaxed) {
-                    let mut changed = false;
-                    match events.recv_timeout(Duration::from_millis(270)) {
-                        Ok(cmd) => {
-                            changed = true;
-
-                            message = draft
-                                .perform(&queue, cmd, target)
-                                .unwrap_or_else(|e| e.to_string());
-                        }
-                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                        Err(mpsc::RecvTimeoutError::Timeout) => {}
-                    }
-                    if draft.offer.is_none()
-                        && draft.sources.is_empty()
-                        && draft.destination.is_none()
-                    {
-                        match queue.next_offer() {
-                            Ok(Some(offer)) => {
-                                message.clear();
-                                draft = Draft {
-                                    offer: Some(offer.id),
-                                    sources: offer.sources,
-                                    destination: offer.destination,
-                                };
-                                changed = true;
-                            }
-                            Ok(None) => {}
-                            Err(e) => message = e.to_string(),
-                        }
-                    }
-                    let jobs = match queue.list() {
-                        Ok(j) => j,
-                        Err(e) => {
-                            message = e.to_string();
-                            vec![]
-                        }
-                    };
-                    let _ = queue.publish_current(&jobs, &mut current);
-                    let path_enabled =
-                        native_contracts::runtime::Catalog::current().is_ok_and(|c| {
-                            c.enabled(ID)
-                                && c.resolve("native.path", Some("path.folder.open")).is_ok()
-                        });
-                    let views=jobs.iter().filter(|j|!j.terminal()).chain(jobs.iter().rev().filter(|j|j.terminal()).take(100))
-                .map(|j|serde_json::json!({"id":j.id,"mode":j.spec.mode,"source":j.spec.sources.first(),"count":j.spec.sources.len(),"destination":j.spec.destination,
-                "sender":j.spec.sender,"canMerge":j.can_merge,"review":j.review,"archived":j.archived,"progress":j.progress(),"current":j.current,"error":j.message,"created":j.created,"speed":j.speed,"files":j.files,"copied":j.copied}))
-                .collect::<Vec<_>>();
-                    if checked.elapsed() >= Duration::from_secs(1) {
-                        checked = std::time::Instant::now();
-                        let next = native_contracts::core::preferences(ID);
-
-                        core = next;
-                    }
-                    let payload = serde_json::json!({"core":core,"apps":views,"path":path_enabled,"draft":draft,"limit":queue.limit(),"message":message});
-                    if !changed && last == payload {
-                        continue;
-                    }
-                    if publish.send_blocking(payload.clone()).is_err() {
-                        break;
-                    }
-                    last = payload;
+    let (send, events) = mpsc::sync_channel::<Command>(32);
+    let (publish, updates) = async_channel::bounded::<Value>(8);
+    std::thread::spawn(move || {
+        let mut draft = Draft::default();
+        let mut last = Value::Null;
+        let mut current = None;
+        let mut core = native_contracts::core::preferences(ID);
+        let mut checked = std::time::Instant::now();
+        let mut message = String::new();
+        while !closed.load(Ordering::Relaxed) {
+            let mut changed = false;
+            match events.recv_timeout(Duration::from_millis(270)) {
+                Ok(cmd) => {
+                    changed = true;
+                    message = draft
+                        .perform(&queue, cmd)
+                        .unwrap_or_else(|e| e.to_string());
                 }
-            });
-            let _ = send.try_send(Command::Refresh);
-            (
-                Box::new(move |v| {
-                    if let Ok(cmd) = serde_json::from_value::<Command>(v) {
-                        let _ = send.try_send(cmd);
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+            if draft.offer.is_none() && draft.sources.is_empty() && draft.destination.is_none() {
+                match queue.next_offer() {
+                    Ok(Some(offer)) => {
+                        message.clear();
+                        draft = Draft {
+                            offer: Some(offer.id),
+                            sources: offer.sources,
+                            destination: offer.destination,
+                        };
+                        changed = true;
                     }
-                }),
-                updates,
-            )
-        }),
-    );
+                    Ok(None) => {}
+                    Err(e) => message = e.to_string(),
+                }
+            }
+            let jobs = match queue.list() {
+                Ok(j) => j,
+                Err(e) => {
+                    message = e.to_string();
+                    vec![]
+                }
+            };
+            let _ = queue.publish_current(&jobs, &mut current);
+            let path_enabled = native_contracts::runtime::Catalog::current().is_ok_and(|c| {
+                c.enabled(ID) && c.resolve("native.path", Some("path.folder.open")).is_ok()
+            });
+            let views = jobs
+                .iter()
+                .filter(|j| !j.terminal())
+                .chain(jobs.iter().rev().filter(|j| j.terminal()).take(100))
+                .map(|j| {
+                    serde_json::json!({
+                        "id": j.id,
+                        "mode": j.spec.mode,
+                        "source": j.spec.sources.first(),
+                        "count": j.spec.sources.len(),
+                        "destination": j.spec.destination,
+                        "sender": j.spec.sender,
+                        "canMerge": j.can_merge,
+                        "review": j.review,
+                        "archived": j.archived,
+                        "progress": j.progress(),
+                        "current": j.current,
+                        "error": j.message,
+                        "created": j.created,
+                        "speed": j.speed,
+                        "files": j.files,
+                        "copied": j.copied,
+                    })
+                })
+                .collect::<Vec<_>>();
+            if checked.elapsed() >= Duration::from_secs(1) {
+                checked = std::time::Instant::now();
+                core = native_contracts::core::preferences(ID);
+            }
+            let payload = serde_json::json!({
+                "core": core,
+                "apps": views,
+                "path": path_enabled,
+                "draft": draft,
+                "limit": queue.limit(),
+                "message": message,
+            });
+            if !changed && last == payload {
+                continue;
+            }
+            if publish.send_blocking(payload.clone()).is_err() {
+                break;
+            }
+            last = payload;
+        }
+    });
+    let _ = send.try_send(Command::Refresh);
+    let action: SendAction = Arc::new(move |v| {
+        if let Ok(cmd) = serde_json::from_value::<Command>(v) {
+            let _ = send.try_send(cmd);
+        }
+    });
+
+    gpui_platform::application().run(move |cx: &mut App| {
+        init(Profile::DEFAULT, cx);
+        open_window(
+            WindowSpec::new("native. / Flow", 810., 560.).min_size(404., 208.),
+            cx,
+            move |window, cx| FlowView::new(action.clone(), updates.clone(), window, cx),
+        );
+    });
+
     stop.store(true, Ordering::Relaxed);
     let _ = worker.join();
     Ok(())
 }
-use native_contracts::{ConflictPolicy, TransferMode};
-use native_flow::{Spec, uid};
-use serde::{Deserialize, Serialize};
-use std::{
-    path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-};
 
 #[derive(Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case", deny_unknown_fields)]
@@ -166,7 +195,6 @@ enum Command {
     Paste,
     Destination,
     Reset,
-
     Clear,
     Open {
         id: String,
@@ -190,8 +218,9 @@ struct Draft {
     sources: Vec<PathBuf>,
     destination: Option<PathBuf>,
 }
+
 impl Draft {
-    fn perform(&mut self, q: &Queue, cmd: Command, _target: usize) -> io::Result<String> {
+    fn perform(&mut self, q: &Queue, cmd: Command) -> io::Result<String> {
         match cmd {
             Command::Refresh => {}
             Command::Drop { paths } => {
@@ -206,7 +235,6 @@ impl Draft {
             }
             Command::Reset => *self = Self::default(),
             Command::Clear => q.clear_history()?,
-
             Command::Open { id } => {
                 let folder = q.read(&id)?.spec.destination;
                 if !folder.is_dir() {
@@ -238,7 +266,7 @@ impl Draft {
                     .set_title("Выберите файлы")
                     .pick_files()
                 {
-                    self.sources = files
+                    self.sources = files;
                 }
             }
             Command::Folder => {
@@ -246,7 +274,7 @@ impl Draft {
                     .set_title("Что передать")
                     .pick_folders()
                 {
-                    self.sources = files
+                    self.sources = files;
                 }
             }
             Command::Paste => self.sources = clipboard_files()?,
@@ -255,7 +283,7 @@ impl Draft {
                     .set_title("Папка назначения")
                     .pick_folder()
                 {
-                    self.destination = Some(path)
+                    self.destination = Some(path);
                 }
             }
             Command::Limit { value } => q.set_limit(value)?,
@@ -328,14 +356,8 @@ pub(super) fn clipboard_files() -> io::Result<Vec<PathBuf>> {
     }
 }
 
-use native_ui::{
-    Icon,
-    gpui_kit::{gpui_rgb, gpui_rgba},
-};
-fn line() -> Div {
-    div().flex().flex_wrap().gap(px(5.)).items_center()
-}
 const GRAPH_SAMPLES: usize = 64;
+
 fn active(job: &Value) -> bool {
     job["archived"] != true
         && !matches!(
@@ -343,7 +365,7 @@ fn active(job: &Value) -> bool {
             Some("done" | "cancelled") | None
         )
 }
-/// The transfer the compact view follows: the running one, else the first that waits.
+
 fn shown(data: &Value) -> Option<&Value> {
     let jobs = || {
         data["apps"]
@@ -356,6 +378,7 @@ fn shown(data: &Value) -> Option<&Value> {
         .find(|j| j["progress"]["state"] == "running")
         .or_else(|| jobs().next())
 }
+
 fn folder(path: &Value) -> String {
     let path = std::path::Path::new(path.as_str().unwrap_or(""));
     path.file_name().map_or_else(
@@ -363,10 +386,11 @@ fn folder(path: &Value) -> String {
         |n| n.to_string_lossy().into_owned(),
     )
 }
+
 fn mb(value: &Value) -> String {
     format!("{:.1}", value.as_u64().unwrap_or(0) as f64 / 1048576.)
 }
-/// Done part of a transfer, 0 to 1.
+
 fn share(job: &Value) -> f64 {
     let total = job["progress"]["total"].as_f64().unwrap_or(0.);
     if job["progress"]["state"] == "done" {
@@ -377,13 +401,13 @@ fn share(job: &Value) -> f64 {
         0.
     }
 }
-/// Milliseconds since Flow started, for the graph motion.
+
 fn now() -> f64 {
     static START: std::sync::LazyLock<std::time::Instant> =
         std::sync::LazyLock::new(std::time::Instant::now);
     START.elapsed().as_secs_f64() * 1000.
 }
-/// Windows "Animation effects" setting; off means the graph jumps straight to its new state.
+
 fn animated() -> bool {
     let mut on = 1i32;
     unsafe {
@@ -391,169 +415,237 @@ fn animated() -> bool {
     }
     on != 0
 }
-impl Desktop {
-    /// Where the graph motion is: 0 to 1 through the current step, and the share drawn now.
+
+fn hwnd_of(window: &Window) -> Option<isize> {
+    let handle = HasWindowHandle::window_handle(window).ok()?;
+    match handle.as_raw() {
+        RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
+        _ => None,
+    }
+}
+
+fn set_topmost(window: &Window, topmost: bool) {
+    if let Some(hwnd) = hwnd_of(window) {
+        unsafe {
+            SetWindowPos(
+                hwnd as _,
+                if topmost { HWND_TOPMOST } else { HWND_NOTOPMOST },
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    }
+}
+
+fn theme_mode(name: &str) -> ThemeMode {
+    match name {
+        "light" => ThemeMode::Light,
+        "dark" => ThemeMode::Dark,
+        _ => ThemeMode::System,
+    }
+}
+
+struct FlowView {
+    send: SendAction,
+    data: Value,
+    mini: bool,
+    saved_size: (f32, f32),
+    policy: String,
+    confirm_clear: bool,
+    shown_id: String,
+    speeds: Vec<u64>,
+    was: f64,
+    to: f64,
+    tick: Option<f64>,
+    span: f64,
+    slid: bool,
+    applied_theme: String,
+}
+
+impl FlowView {
+    fn new(
+        send: SendAction,
+        updates: async_channel::Receiver<Value>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.spawn_in(window, async move |this, cx| {
+            while let Ok(update) = updates.recv().await {
+                let ok = this.update_in(cx, |view, w, cx| {
+                    view.receive(update, w, cx);
+                    cx.notify();
+                });
+                if ok.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        Self {
+            send,
+            data: Value::Null,
+            mini: false,
+            saved_size: (810., 560.),
+            policy: "ask".into(),
+            confirm_clear: false,
+            shown_id: String::new(),
+            speeds: Vec::new(),
+            was: 0.,
+            to: 0.,
+            tick: None,
+            span: 1.,
+            slid: false,
+            applied_theme: String::new(),
+        }
+    }
+
     fn motion(&self) -> (f32, f64) {
-        let (Some(tick), Some(to)) = (self.local["tick"].as_f64(), self.local["to"].as_f64())
-        else {
+        let Some(tick) = self.tick else {
             return (1., 0.);
         };
         let step = if animated() {
-            ((now() - tick) / self.local["span"].as_f64().unwrap_or(1.)).clamp(0., 1.)
+            ((now() - tick) / self.span).clamp(0., 1.)
         } else {
             1.
         };
-        let was = self.local["was"].as_f64().unwrap_or(to);
-        (step as f32, was + (to - was) * step)
+        (step as f32, self.was + (self.to - self.was) * step)
     }
-    pub(crate) fn receive(&mut self, update: Value, w: &mut Window, cx: &mut Context<Self>) {
+
+    fn set_mini(&mut self, mini: bool, window: &mut Window) {
+        if self.mini == mini {
+            return;
+        }
+        if mini {
+            self.saved_size = (
+                f32::from(window.bounds().size.width),
+                f32::from(window.bounds().size.height),
+            );
+        }
+        self.mini = mini;
+        let (w, h) = if mini { (440., 212.) } else { self.saved_size };
+        window.resize(gpui::size(px(w), px(h)));
+        set_topmost(window, mini);
+    }
+
+    fn receive(&mut self, update: Value, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(f) = update.get("flowOnly") {
             self.data["flow"] = f.clone();
             return;
         }
-        self.theme_name = update["core"]["theme"].as_str().unwrap_or("system").into();
+        let mode_name = update["core"]["theme"]
+            .as_str()
+            .unwrap_or("system")
+            .to_string();
+        if mode_name != self.applied_theme {
+            self.applied_theme = mode_name.clone();
+            NativeTheme::set_profile(
+                Profile {
+                    mode: theme_mode(&mode_name),
+                    ..Profile::DEFAULT
+                },
+                cx,
+            );
+        }
         if update["draft"]["offer"].is_string()
             && self.data["draft"]["offer"] != update["draft"]["offer"]
-            && self.local["mini"] == true
+            && self.mini
         {
-            self.act(json!({"ui":"mini"}), w, cx);
+            self.set_mini(false, window);
         }
-        self.page = "no-search".into();
-        // The graph follows the transfer shown in the compact view.
-        let shown = shown(&update).cloned().unwrap_or_default();
-        // The graph stays after the transfer ends and starts over with the next one.
-        if shown["id"].is_string() && self.local["shown"] != shown["id"] {
-            self.local["shown"] = shown["id"].clone();
-            self.local["speeds"] = json!([]);
-            self.local["was"] = json!(0.);
-            self.local["to"] = json!(0.);
-            // A new transfer that starts on its own (from Path or the menu) opens compact;
-            // falling back to one already in the queue leaves the window as it is.
+        let next_shown = shown(&update).cloned().unwrap_or_default();
+        if let Some(next_id) = next_shown["id"].as_str()
+            && self.shown_id != next_id
+        {
+            self.shown_id = next_id.to_owned();
+            self.speeds.clear();
+            self.was = 0.;
+            self.to = 0.;
             let known = self.data["apps"]
                 .as_array()
-                .is_some_and(|jobs| jobs.iter().any(|j| j["id"] == shown["id"]));
+                .is_some_and(|jobs| jobs.iter().any(|j| j["id"].as_str() == Some(next_id)));
             if !known
-                && self.local["mini"] != true
+                && !self.mini
                 && update["draft"]["sources"]
                     .as_array()
                     .is_none_or(Vec::is_empty)
             {
-                self.act(json!({"ui":"mini"}), w, cx);
+                self.set_mini(true, window);
             }
         }
         let followed = update["apps"]
             .as_array()
             .into_iter()
             .flatten()
-            .find(|j| j["id"] == self.local["shown"]);
+            .find(|j| j["id"].as_str() == Some(self.shown_id.as_str()));
         if let Some(j) = followed {
             let running = j["progress"]["state"] == "running";
             let to = share(j);
-            if running || Some(to) != self.local["to"].as_f64() {
-                // The graph eases from what is on screen now to the new state over about
-                // the time between two updates, so the curve moves without steps.
+            if running || to != self.to {
                 let (was, at) = (self.motion().1, now());
-                let span = at - self.local["tick"].as_f64().unwrap_or(at);
-                self.local["was"] = json!(was);
-                self.local["to"] = json!(to);
-                self.local["span"] = json!(span.clamp(120., 1000.));
-                self.local["tick"] = json!(at);
-                self.local["slid"] = json!(running);
+                let span = at - self.tick.unwrap_or(at);
+                self.was = was;
+                self.to = to;
+                self.span = span.clamp(120., 1000.);
+                self.tick = Some(at);
+                self.slid = running;
             }
             if running {
-                let mut speeds: Vec<u64> =
-                    serde_json::from_value(self.local["speeds"].take()).unwrap_or_default();
-                // One sample more than drawn: the oldest slides out while the newest slides in.
                 native_flow::compact::push_sample(
-                    &mut speeds,
+                    &mut self.speeds,
                     j["speed"].as_u64().unwrap_or(0),
                     GRAPH_SAMPLES + 1,
                 );
-                self.local["speeds"] = json!(speeds);
             }
         }
         self.data = update;
     }
-    pub(crate) fn act(&mut self, a: Value, w: &mut Window, _: &mut Context<Self>) {
-        match a["ui"].as_str() {
-            Some("mini") => {
-                let mini = self.local["mini"] != true;
-                self.local["mini"] = json!(mini);
-                if mini {
-                    self.local["size"] = json!([
-                        f32::from(w.bounds().size.width),
-                        f32::from(w.bounds().size.height)
-                    ])
-                }
-                let old = &self.local["size"];
-                w.resize(if mini {
-                    gpui::size(px(440.), px(212.))
-                } else {
-                    gpui::size(
-                        px(old[0].as_f64().unwrap_or(810.) as f32),
-                        px(old[1].as_f64().unwrap_or(560.) as f32),
-                    )
-                });
-                unsafe {
-                    SetWindowPos(
-                        self.hwnd as _,
-                        if mini { HWND_TOPMOST } else { HWND_NOTOPMOST },
-                        0,
-                        0,
-                        0,
-                        0,
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                    );
-                }
-            }
-            Some("policy") => self.local["policy"] = a["value"].clone(),
-            Some("clear") => self.local["clear"] = json!(true),
-            Some("dismiss") => self.local["clear"] = json!(false),
-            None => {
-                self.local["clear"] = json!(false);
-                (self.send)(a)
-            }
-            _ => {}
-        }
-    }
-    pub(crate) fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+
+    fn handle_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ctrl = e.keystroke.modifiers.control;
         match e.keystroke.key.as_str() {
             "v" if ctrl => {
-                // The pasted files need a destination, which is chosen in the full window.
-                if self.local["mini"] == true {
-                    self.act(json!({"ui":"mini"}), w, cx)
+                if self.mini {
+                    self.set_mini(false, window);
                 }
-                (self.send)(json!({"cmd":"paste"}))
+                (self.send)(json!({"cmd": "paste"}));
+                cx.notify();
             }
-            "m" if ctrl => self.act(json!({"ui":"mini"}), w, cx),
-            "escape" if self.local["mini"] == true => self.act(json!({"ui":"mini"}), w, cx),
-            "escape" => self.local["clear"] = json!(false),
+            "m" if ctrl => {
+                self.set_mini(!self.mini, window);
+                cx.notify();
+            }
+            "escape" if self.mini => {
+                self.set_mini(false, window);
+                cx.notify();
+            }
+            "escape" => {
+                self.confirm_clear = false;
+                cx.notify();
+            }
             _ => {}
         }
     }
-    /// The speed graph doubles as the progress bar, the way the Windows copy dialog draws it:
-    /// the samples fill the box from the left up to `share`, `label` sits in its corner.
-    fn graph(&self, id: &Value, share: f32, live: bool, label: String) -> Div {
-        let c = self.theme.tokens.colors;
-        // The samples belong to one transfer; any other is drawn as a plain fill.
-        let speeds: Vec<u64> = self.local["speeds"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|_| self.local["shown"] == *id)
-            .filter_map(Value::as_u64)
-            .collect();
+
+    fn graph(&self, id: &str, share: f32, live: bool, label: String, cx: &App) -> Div {
+        let t = NativeTheme::get(cx).tokens;
+        let c = t.colors;
+        let ty = t.typography;
+        let m = t.metrics;
+        let own = self.shown_id == id;
+        let speeds = if own { self.speeds.clone() } else { Vec::new() };
         let ink = if live { c.action } else { c.muted };
-        let (line, fill) = (gpui_rgb(ink), gpui_rgba(ink, 0x26));
-        let own = self.local["shown"] == *id;
+        let (line_color, fill_color) = (gpui_rgb(ink), gpui_rgba(ink, 0x26));
         let (step, eased) = if own { self.motion() } else { (1., 0.) };
         let share = if own {
             eased as f32
         } else {
             share.clamp(0., 1.)
         };
-        let slide = if self.local["slid"] == true { step } else { 1. };
+        let slide = if self.slid { step } else { 1. };
         let full = speeds.len() > GRAPH_SAMPLES;
         let curve = gpui::canvas(
             |_, _, _| (),
@@ -568,11 +660,15 @@ impl Desktop {
                         .into_iter()
                         .map(|(px_, py)| gpui::point(px(x + px_), px(y + py)))
                         .collect();
-                // Quadratic segments through the midpoints give a line without corners.
+                if points.is_empty() {
+                    return;
+                }
                 let trace = |path: &mut gpui::PathBuilder| {
                     for pair in points[1..].windows(2) {
-                        let mid =
-                            gpui::point((pair[0].x + pair[1].x) / 2., (pair[0].y + pair[1].y) / 2.);
+                        let mid = gpui::point(
+                            (pair[0].x + pair[1].x) / 2.,
+                            (pair[0].y + pair[1].y) / 2.,
+                        );
                         path.curve_to(mid, pair[0]);
                     }
                     path.line_to(points[points.len() - 1]);
@@ -584,13 +680,13 @@ impl Desktop {
                 area.line_to(gpui::point(px(x + w * share), px(y + h)));
                 area.close();
                 if let Ok(area) = area.build() {
-                    window.paint_path(area, fill);
+                    window.paint_path(area, fill_color);
                 }
                 let mut stroke = gpui::PathBuilder::stroke(px(1.5));
                 stroke.move_to(points[0]);
                 trace(&mut stroke);
                 if let Ok(stroke) = stroke.build() {
-                    window.paint_path(stroke, line);
+                    window.paint_path(stroke, line_color);
                 }
             },
         )
@@ -599,37 +695,77 @@ impl Desktop {
         div()
             .relative()
             .h(px(56.))
-            .rounded(px(4.))
+            .rounded(dip(m.control_radius))
             .overflow_hidden()
-            .bg(gpui_rgb(c.pressed))
+            .bg(gpui_rgb(c.panel))
+            .border_1()
+            .border_color(gpui_rgb(c.rule))
             .child(curve)
             .child(
                 div()
                     .absolute()
                     .top(px(4.))
                     .right(px(8.))
-                    .child(self.caption(label)),
+                    .text_size(dip(ty.secondary_size))
+                    .text_color(gpui_rgb(c.muted))
+                    .child(label),
             )
     }
-    /// The compact view: one transfer, what is left, the speed graph.
-    fn compact(&mut self, cx: &mut Context<Self>) -> Div {
+
+    fn cmd_button(
+        &self,
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        primary: bool,
+        payload: Value,
+        cx: &mut Context<Self>,
+    ) -> Button {
+        let mut btn = Button::new(id.into(), label.into()).on_click(cx.listener(
+            move |this, _, _, cx| {
+                this.confirm_clear = false;
+                (this.send)(payload.clone());
+                cx.notify();
+            },
+        ));
+        if primary {
+            btn = btn.primary();
+        }
+        btn
+    }
+
+    fn render_compact(&self, cx: &mut Context<Self>) -> Div {
         use native_flow::compact::{left, plural, size};
+        let t = NativeTheme::get(cx).tokens;
+        let c = t.colors;
+        let m = t.metrics;
+        let ty = t.typography;
+
         let jobs: Vec<&Value> = self.data["apps"]
             .as_array()
             .into_iter()
             .flatten()
             .filter(|j| active(j))
             .collect();
-        let more = self.button("more", "Подробнее", false, json!({"ui":"mini"}), cx);
-        let mut view = div().flex_1().flex().flex_col().p(px(16.)).gap(px(8.));
+        let more = Button::new("more", "Подробнее").on_click(cx.listener(|this, _, window, cx| {
+            this.set_mini(false, window);
+            cx.notify();
+        }));
+
+        let mut view = div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .p(dip(m.gap_lg))
+            .gap(dip(m.gap_sm));
+
         let Some(j) = shown(&self.data) else {
-            // Nothing is running: show the result of the last transfer.
             let last = self.data["apps"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .find(|j| !active(j));
-            let mut foot = line().child(div().flex_1());
+            let mut foot = div().flex().items_center().gap(dip(m.gap_sm)).child(div().flex_1());
             view = match last {
                 Some(j) => {
                     let files = j["files"].as_u64().unwrap_or(0);
@@ -648,50 +784,74 @@ impl Desktop {
                         verb.to_owned()
                     };
                     if done {
-                        foot = foot.child(self.button(
+                        let open_label = if self.data["path"] == true {
+                            "Открыть в Path"
+                        } else {
+                            "Открыть папку"
+                        };
+                        foot = foot.child(self.cmd_button(
                             "open-last",
-                            if self.data["path"] == true {
-                                "Открыть в Path"
-                            } else {
-                                "Открыть папку"
-                            },
+                            open_label,
                             true,
-                            json!({"cmd":"open","id":j["id"]}),
+                            json!({"cmd": "open", "id": j["id"]}),
                             cx,
                         ));
                     }
-                    let share = j["progress"]["bytes"].as_f64().unwrap_or(0.)
+                    let ratio = j["progress"]["bytes"].as_f64().unwrap_or(0.)
                         / j["progress"]["total"].as_f64().unwrap_or(1.).max(1.);
                     let total = j["progress"]["total"].as_u64().unwrap_or(0);
-                    view.child(self.heading(title))
-                        .child(self.caption(format!(
-                            "{}  →  {}",
-                            folder(&j["source"]),
-                            folder(&j["destination"]),
-                        )))
-                        .child(self.graph(
-                            &j["id"],
-                            if done { 1. } else { share as f32 },
-                            done,
-                            String::new(),
-                        ))
-                        // The line under the graph keeps its place from the running view.
-                        .child(self.caption(if done {
-                            format!("Готово · {}", size(total))
-                        } else {
-                            // A copy cancelled while it was still counting has no full size yet.
-                            match j["progress"]["bytes"].as_u64().unwrap_or(0) {
-                                0 => "Ничего не скопировано".into(),
-                                bytes => format!("Скопировано {}", size(bytes)),
-                            }
-                        }))
+                    let id = j["id"].as_str().unwrap_or("");
+                    view.child(
+                        div()
+                            .text_size(dip(ty.heading_size))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(gpui_rgb(c.ink))
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_size(dip(ty.secondary_size))
+                            .text_color(gpui_rgb(c.muted))
+                            .truncate()
+                            .child(format!(
+                                "{}  →  {}",
+                                folder(&j["source"]),
+                                folder(&j["destination"])
+                            )),
+                    )
+                    .child(self.graph(id, if done { 1. } else { ratio as f32 }, done, String::new(), cx))
+                    .child(
+                        div()
+                            .text_size(dip(ty.secondary_size))
+                            .text_color(gpui_rgb(c.muted))
+                            .child(if done {
+                                format!("Готово · {}", size(total))
+                            } else {
+                                match j["progress"]["bytes"].as_u64().unwrap_or(0) {
+                                    0 => "Ничего не скопировано".into(),
+                                    bytes => format!("Скопировано {}", size(bytes)),
+                                }
+                            }),
+                    )
                 }
                 None => view
-                    .child(self.heading("Передач нет"))
-                    .child(self.caption("Перетащите файлы в окно или вставьте их   Ctrl+V")),
+                    .child(
+                        div()
+                            .text_size(dip(ty.heading_size))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(gpui_rgb(c.ink))
+                            .child("Передач нет"),
+                    )
+                    .child(
+                        div()
+                            .text_size(dip(ty.secondary_size))
+                            .text_color(gpui_rgb(c.muted))
+                            .child("Перетащите файлы в окно или вставьте их   Ctrl+V"),
+                    ),
             };
             return view.child(div().flex_1()).child(foot.child(more));
         };
+
         let id = j["id"].as_str().unwrap_or("");
         let p = &j["progress"];
         let state = p["state"].as_str().unwrap_or("");
@@ -702,7 +862,7 @@ impl Desktop {
         let speed = j["speed"].as_u64().unwrap_or(0);
         let files = j["files"].as_u64().unwrap_or(0);
         let done = j["copied"].as_u64().unwrap_or(0);
-        let share = if total == 0 {
+        let ratio = if total == 0 {
             0.
         } else {
             (bytes as f64 / total as f64).clamp(0., 1.)
@@ -719,11 +879,7 @@ impl Desktop {
             "failed" => "Требуется проверка".to_owned(),
             _ if files > 0 => format!(
                 "{} {files} {}",
-                if moving {
-                    "Перенос"
-                } else {
-                    "Копирование"
-                },
+                if moving { "Перенос" } else { "Копирование" },
                 plural(files, ["файла", "файлов", "файлов"])
             ),
             _ if moving => "Перенос".to_owned(),
@@ -746,17 +902,18 @@ impl Desktop {
         };
 
         let graph = self.graph(
-            &j["id"],
-            share as f32,
+            id,
+            ratio as f32,
             state == "running",
             if state == "running" {
                 format!("{}/с", size(speed))
             } else {
                 String::new()
             },
+            cx,
         );
 
-        let mut commands = line();
+        let mut commands = div().flex().flex_wrap().items_center().gap(dip(m.gap_sm));
         for (action, label, allowed) in [
             (
                 "pause",
@@ -786,189 +943,318 @@ impl Desktop {
             ),
         ] {
             if allowed {
-                commands = commands.child(self.button(
+                commands = commands.child(self.cmd_button(
                     format!("{id}-{action}"),
                     label,
                     false,
-                    json!({"cmd":"update","id":id,"action":action}),
+                    json!({"cmd": "update", "id": id, "action": action}),
                     cx,
                 ));
             }
         }
         if jobs.len() > 1 {
             let waiting = jobs.len() as u64 - 1;
-            commands = commands.child(self.caption(format!("и ещё {waiting} в очереди")));
-        }
-        view = view
-            .child(
+            commands = commands.child(
                 div()
-                    .flex()
-                    .items_baseline()
-                    .gap(px(8.))
-                    .child(self.heading(title).flex_1().min_w_0().truncate())
-                    .child(self.heading(format!("{:.0} %", share * 100.))),
-            )
-            .child(self.caption(route))
-            .child(graph)
-            .child(self.caption(detail))
-            .child(div().flex_1())
-            .child(commands.child(div().flex_1()).child(more));
-        view
+                    .text_size(dip(ty.secondary_size))
+                    .text_color(gpui_rgb(c.muted))
+                    .child(format!("и ещё {waiting} в очереди")),
+            );
+        }
+
+        view.child(
+            div()
+                .flex()
+                .items_baseline()
+                .gap(dip(m.gap_sm))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(dip(ty.heading_size))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(gpui_rgb(c.ink))
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .text_size(dip(ty.heading_size))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(gpui_rgb(c.ink))
+                        .child(format!("{:.0} %", ratio * 100.)),
+                ),
+        )
+        .child(
+            div()
+                .text_size(dip(ty.secondary_size))
+                .text_color(gpui_rgb(c.muted))
+                .truncate()
+                .child(route),
+        )
+        .child(graph)
+        .child(
+            div()
+                .text_size(dip(ty.secondary_size))
+                .text_color(gpui_rgb(c.muted))
+                .truncate()
+                .child(detail),
+        )
+        .child(div().flex_1())
+        .child(commands.child(div().flex_1()).child(more))
     }
-    pub(crate) fn draw(
-        &mut self,
-        shell: Div,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let mini = self.local["mini"] == true;
+
+    fn render_full(&self, cx: &mut Context<Self>) -> Div {
+        let t = NativeTheme::get(cx).tokens;
+        let c = t.colors;
+        let m = t.metrics;
+        let ty = t.typography;
+
         let draft = &self.data["draft"];
         let n = draft["sources"].as_array().map_or(0, Vec::len);
         let limit = self.data["limit"].as_u64().unwrap_or_default();
-        let mut head = self
-            .theme
-            .toolbar()
-            .child(self.heading("Flow"))
-            .child(div().flex_1());
-        if !mini {
-            head = head
-                .child(self.button("files", "Файлы", false, json!({"cmd":"files"}), cx))
-                .child(self.button("folder", "Папка", false, json!({"cmd":"folder"}), cx))
-                .child(self.button("paste", "Вставить", false, json!({"cmd":"paste"}), cx));
-        }
-        head = head.child(self.button("mini", "Компактно", mini, json!({"ui":"mini"}), cx));
-        let shell = shell.on_drop(cx.listener(|this, files: &gpui::ExternalPaths, w, cx| {
-            if this.local["mini"] == true {
-                this.act(json!({"ui":"mini"}), w, cx)
+
+        let toolbar = div()
+            .flex()
+            .items_center()
+            .gap(dip(m.gap_sm))
+            .px(dip(m.gap_lg))
+            .py(dip(m.gap_sm))
+            .border_b_1()
+            .border_color(gpui_rgb(c.rule))
+            .child(self.cmd_button("files", "Файлы", false, json!({"cmd": "files"}), cx))
+            .child(self.cmd_button("folder", "Папка", false, json!({"cmd": "folder"}), cx))
+            .child(self.cmd_button("paste", "Вставить", false, json!({"cmd": "paste"}), cx))
+            .child(div().flex_1())
+            .child(
+                Button::new("mini", "Компактно").on_click(cx.listener(|this, _, window, cx| {
+                    this.set_mini(true, window);
+                    cx.notify();
+                })),
+            );
+
+        let mut draft_box = div()
+            .flex()
+            .flex_col()
+            .gap(dip(m.gap_sm))
+            .px(dip(m.gap_lg))
+            .py(dip(m.gap_md))
+            .border_b_1()
+            .border_color(gpui_rgb(c.rule));
+
+        if n > 0 || draft["destination"].is_string() {
+            let src_detail = draft["sources"][0]
+                .as_str()
+                .unwrap_or("Выберите файлы")
+                .to_owned();
+            let dst_detail = draft["destination"]
+                .as_str()
+                .unwrap_or("Папка назначения")
+                .to_owned();
+            draft_box = draft_box
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(dip(m.gap_sm))
+                        .child(icon_in(Icon::Folder, c.muted, cx))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .text_size(dip(ty.body_size))
+                                        .text_color(gpui_rgb(c.ink))
+                                        .child(format!("Выбрано · {n}")),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(dip(ty.secondary_size))
+                                        .text_color(gpui_rgb(c.muted))
+                                        .truncate()
+                                        .child(src_detail),
+                                ),
+                        )
+                        .child(self.cmd_button(
+                            "reset",
+                            "Сбросить",
+                            false,
+                            json!({"cmd": "reset"}),
+                            cx,
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(dip(m.gap_sm))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .text_size(dip(ty.body_size))
+                                        .text_color(gpui_rgb(c.ink))
+                                        .child("Куда"),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(dip(ty.secondary_size))
+                                        .text_color(gpui_rgb(c.muted))
+                                        .truncate()
+                                        .child(dst_detail),
+                                ),
+                        )
+                        .child(self.cmd_button(
+                            "dest",
+                            "Выбрать",
+                            false,
+                            json!({"cmd": "destination"}),
+                            cx,
+                        )),
+                );
+
+            let mut ops = div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(dip(m.gap_sm))
+                .child(
+                    div()
+                        .text_size(dip(ty.secondary_size))
+                        .text_color(gpui_rgb(c.muted))
+                        .child("При совпадении"),
+                );
+            for (id, label) in [
+                ("ask", "Спросить"),
+                ("skip", "Пропустить"),
+                ("keep_both", "Оба"),
+            ] {
+                let active_policy = self.policy == id;
+                let id_str = id.to_owned();
+                let mut b = Button::new(format!("policy-{id}"), label).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.policy = id_str.clone();
+                        cx.notify();
+                    },
+                ));
+                if active_policy {
+                    b = b.primary();
+                }
+                ops = ops.child(b);
             }
-            (this.send)(json!({"cmd":"drop","paths":files.paths()}));
-        }));
-        if mini {
-            return shell.child(self.compact(cx));
-        }
-        let mut pane = self.panel();
-        if !mini {
-            let mut box_ = div().px(px(10.)).py(px(8.)).flex().flex_col().gap(px(6.));
-            if n > 0 || draft["destination"].is_string() {
-                box_ = box_
-                    .child(
-                        line()
-                            .child(self.theme.icon(Icon::Folder))
-                            .child(
-                                self.labels(
-                                    format!("Выбрано · {n}"),
-                                    draft["sources"][0]
-                                        .as_str()
-                                        .unwrap_or("Выберите файлы")
-                                        .to_owned(),
-                                ),
-                            )
-                            .child(self.button(
-                                "reset",
-                                "Сбросить",
-                                false,
-                                json!({"cmd":"reset"}),
-                                cx,
-                            )),
-                    )
-                    .child(
-                        line()
-                            .child(
-                                self.labels(
-                                    "Куда",
-                                    draft["destination"]
-                                        .as_str()
-                                        .unwrap_or("Папка назначения")
-                                        .to_owned(),
-                                ),
-                            )
-                            .child(self.button(
-                                "dest",
-                                "Выбрать",
-                                false,
-                                json!({"cmd":"destination"}),
-                                cx,
-                            )),
-                    );
-                let policy = self.local["policy"].as_str().unwrap_or("ask");
-                let mut ops = line().child(self.caption("При совпадении"));
-                for (id, l) in [
-                    ("ask", "Спросить"),
-                    ("skip", "Пропустить"),
-                    ("keep_both", "Оба"),
-                ] {
-                    ops = ops.child(self.button(
-                        id,
-                        l,
-                        policy == id,
-                        json!({"ui":"policy","value":id}),
+            if n > 0 && draft["destination"].is_string() {
+                let policy = self.policy.clone();
+                for (mode, label) in [("copy", "Копировать"), ("move", "Перенести")] {
+                    ops = ops.child(self.cmd_button(
+                        mode,
+                        label,
+                        mode == "copy",
+                        json!({"cmd": "submit", "mode": mode, "conflict": policy}),
                         cx,
                     ));
                 }
-                if n > 0 && draft["destination"].is_string() {
-                    for (mode, label) in [("copy", "Копировать"), ("move", "Перенести")]
-                    {
-                        ops = ops.child(self.button(
-                            mode,
-                            label,
-                            mode == "copy",
-                            json!({"cmd":"submit","mode":mode,"conflict":policy}),
-                            cx,
-                        ))
-                    }
-                }
-                box_ = box_.child(ops);
-            } else {
-                box_ = box_.child(
-                    self.caption("Перетащите файлы сюда или вставьте их из буфера   Ctrl+V"),
-                );
             }
-            let mut speeds = line().child(self.caption("МиБ/с"));
-            for value in [0, 5, 10, 25, 50, 100, 250, 500, 1024] {
-                speeds = speeds.child(self.button(
-                    format!("speed-{value}"),
-                    if value == 0 {
-                        "Без лимита".to_owned()
-                    } else {
-                        value.to_string()
-                    },
-                    value == limit,
-                    json!({"cmd":"limit","value":value}),
-                    cx,
-                ));
-            }
-            pane = pane.child(box_.child(speeds));
+            draft_box = draft_box.child(ops);
+        } else {
+            draft_box = draft_box.child(
+                div()
+                    .text_size(dip(ty.secondary_size))
+                    .text_color(gpui_rgb(c.muted))
+                    .child("Перетащите файлы сюда или вставьте их из буфера   Ctrl+V"),
+            );
         }
-        let mut count = 0;
+
+        let mut speeds = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(dip(m.gap_xs))
+            .child(
+                div()
+                    .text_size(dip(ty.secondary_size))
+                    .text_color(gpui_rgb(c.muted))
+                    .mr(dip(m.gap_xs))
+                    .child("МиБ/с"),
+            );
+        for value in [0, 5, 10, 25, 50, 100, 250, 500, 1024] {
+            let label = if value == 0 {
+                "Без лимита".to_owned()
+            } else {
+                value.to_string()
+            };
+            speeds = speeds.child(self.cmd_button(
+                format!("speed-{value}"),
+                label,
+                value == limit,
+                json!({"cmd": "limit", "value": value}),
+                cx,
+            ));
+        }
+        draft_box = draft_box.child(speeds);
+
+        let mut list = div().flex().flex_col();
+        let mut count = 0usize;
         let mut history = false;
         for j in self.data["apps"].as_array().into_iter().flatten() {
             let id = j["id"].as_str().unwrap_or("");
             let p = &j["progress"];
             let state = p["state"].as_str().unwrap_or("");
             let complete = j["archived"] == true || matches!(state, "done" | "cancelled");
-            if complete && mini {
-                continue;
-            }
             if complete && !history {
                 history = true;
-                let mut h = self
-                    .item()
-                    .child(self.heading("История"))
-                    .child(div().flex_1());
-                if self.local["clear"] == true {
-                    h = h
-                        .child(self.button("dismiss", "Назад", false, json!({"ui":"dismiss"}), cx))
-                        .child(self.button(
-                            "clear",
-                            "Очистить историю",
-                            true,
-                            json!({"cmd":"clear"}),
-                            cx,
-                        ));
+                let mut header = div()
+                    .flex()
+                    .items_center()
+                    .gap(dip(m.gap_sm))
+                    .px(dip(m.gap_lg))
+                    .py(dip(m.gap_sm))
+                    .border_b_1()
+                    .border_color(gpui_rgb(c.rule))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(dip(ty.secondary_size))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(gpui_rgb(c.muted))
+                            .child("История"),
+                    );
+                if self.confirm_clear {
+                    header = header
+                        .child(
+                            Button::new("dismiss", "Назад").on_click(cx.listener(
+                                |this, _, _, cx| {
+                                    this.confirm_clear = false;
+                                    cx.notify();
+                                },
+                            )),
+                        )
+                        .child(
+                            Button::new("clear-confirm", "Очистить историю")
+                                .destructive()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.confirm_clear = false;
+                                    (this.send)(json!({"cmd": "clear"}));
+                                    cx.notify();
+                                })),
+                        );
                 } else {
-                    h = h.child(self.button("clear", "Очистить", false, json!({"ui":"clear"}), cx));
+                    header = header.child(
+                        Button::new("clear", "Очистить").on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.confirm_clear = true;
+                                cx.notify();
+                            },
+                        )),
+                    );
                 }
-                pane = pane.child(h);
+                list = list.child(header);
             }
             count += 1;
             let title = match state {
@@ -987,52 +1273,60 @@ impl Desktop {
             let frac = (p["bytes"].as_f64().unwrap_or(0.)
                 / p["total"].as_f64().unwrap_or(1.).max(1.))
             .clamp(0., 1.) as f32;
-            let mut block = div()
-                .flex()
-                .flex_col()
-                .gap(px(5.))
-                .p(px(10.))
-                .border_b_1()
-                .border_color(gpui_rgb(self.theme.tokens.colors.rule));
             let mode = if j["mode"] == "move" {
                 "Перенос"
             } else {
                 "Копирование"
             };
-            block = block.child(self.labels(
-                format!(
-                    "{mode} · {title}   {} / {} МиБ   {} МиБ/с",
-                    mb(&p["bytes"]),
-                    mb(&p["total"]),
-                    mb(&j["speed"])
-                ),
-                format!(
-                    "{}  →  {}",
-                    j["source"].as_str().unwrap_or(""),
-                    j["destination"].as_str().unwrap_or("")
-                ),
-            ));
-            if !complete {
-                block = block.child(
+            let mut block = div()
+                .flex()
+                .flex_col()
+                .gap(dip(m.gap_xs))
+                .px(dip(m.gap_lg))
+                .py(dip(m.gap_md))
+                .border_b_1()
+                .border_color(gpui_rgb(c.rule))
+                .child(
                     div()
-                        .h(px(4.))
-                        .rounded_full()
-                        .bg(gpui_rgb(self.theme.tokens.colors.rule))
-                        .child(
-                            div()
-                                .rounded_full()
-                                .h_full()
-                                .w(gpui::relative(frac))
-                                .bg(gpui_rgb(self.theme.tokens.colors.muted)),
-                        ),
+                        .text_size(dip(ty.body_size))
+                        .text_color(gpui_rgb(c.ink))
+                        .child(format!(
+                            "{mode} · {title}   {} / {} МиБ   {} МиБ/с",
+                            mb(&p["bytes"]),
+                            mb(&p["total"]),
+                            mb(&j["speed"])
+                        )),
+                )
+                .child(
+                    div()
+                        .text_size(dip(ty.secondary_size))
+                        .text_color(gpui_rgb(c.muted))
+                        .truncate()
+                        .child(format!(
+                            "{}  →  {}",
+                            j["source"].as_str().unwrap_or(""),
+                            j["destination"].as_str().unwrap_or("")
+                        )),
                 );
+            if !complete {
+                block = block.child(Progress::new(Some(frac)));
                 for k in ["current", "error"] {
                     if let Some(s) = j[k].as_str().filter(|s| !s.is_empty()) {
-                        block = block.child(self.caption(s.to_owned()));
+                        block = block.child(
+                            div()
+                                .text_size(dip(ty.secondary_size))
+                                .text_color(if k == "error" {
+                                    gpui_rgb(c.danger)
+                                } else {
+                                    gpui_rgb(c.muted)
+                                })
+                                .truncate()
+                                .child(s.to_owned()),
+                        );
                     }
                 }
             }
-            let mut cmds = line();
+            let mut cmds = div().flex().flex_wrap().items_center().gap(dip(m.gap_xs));
             for (action, label, allowed) in [
                 (
                     "pause",
@@ -1067,37 +1361,80 @@ impl Desktop {
                 ),
             ] {
                 if allowed && !complete {
-                    cmds = cmds.child(self.button(
+                    cmds = cmds.child(self.cmd_button(
                         format!("{id}-{action}"),
                         label,
                         false,
-                        json!({"cmd":"update","id":id,"action":action}),
+                        json!({"cmd": "update", "id": id, "action": action}),
                         cx,
                     ));
                 }
             }
-            pane = pane.child(block.child(cmds.child(self.button(
+            let open_label = if self.data["path"] == true {
+                "В Path"
+            } else {
+                "В папку"
+            };
+            cmds = cmds.child(self.cmd_button(
                 format!("open-{id}"),
-                if self.data["path"] == true {
-                    "В Path"
-                } else {
-                    "В папку"
-                },
+                open_label,
                 false,
-                json!({"cmd":"open","id":id}),
+                json!({"cmd": "open", "id": id}),
                 cx,
-            ))));
+            ));
+            list = list.child(block.child(cmds));
         }
-        if count == 0 {
-            pane = pane.child(
-                self.item()
-                    .child(self.theme.icon(Icon::Copy))
-                    .child(self.caption("Очередь пуста")),
-            )
+
+        let body: Div = if count == 0 {
+            div().flex_1().min_h_0().child(Empty::new("Очередь пуста"))
+        } else {
+            div()
+                .flex_1()
+                .min_h_0()
+                .child(Scroll::new("flow-queue").child(list))
+        };
+
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(toolbar)
+            .child(draft_box)
+            .child(body)
+    }
+}
+
+impl Render for FlowView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let on_key = cx.listener(Self::handle_key);
+        let on_drop = cx.listener(|this, files: &ExternalPaths, window, cx| {
+            if this.mini {
+                this.set_mini(false, window);
+            }
+            (this.send)(json!({"cmd": "drop", "paths": files.paths()}));
+            cx.notify();
+        });
+        let content = div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .on_drop(on_drop)
+            .child(if self.mini {
+                self.render_compact(cx)
+            } else {
+                self.render_full(cx)
+            });
+
+        let mut frame = Frame::new("Flow").content(content).on_key(on_key);
+        if !self.mini {
+            let msg = self.data["message"]
+                .as_str()
+                .unwrap_or("")
+                .to_owned();
+            frame = frame.status(msg, "Ctrl+M");
         }
-        shell.child(head).child(pane).child(self.theme.status_bar(
-            self.data["message"].as_str().unwrap_or("").to_string(),
-            "Ctrl+M",
-        ))
+        frame
     }
 }
