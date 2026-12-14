@@ -47,6 +47,7 @@ fn palette(theme: &str, w: &Window) -> NativeTheme {
         ColorScheme::Light
     })
 }
+const CAPTION_HEIGHT: f32 = 32.;
 impl Desktop {
     /// The window's own title bar, as in Path: the mark, the name and thin caption buttons. Windows
     /// does the dragging, snapping and the buttons' actions through the control areas.
@@ -79,9 +80,11 @@ impl Desktop {
             Icon::WindowMaximize
         };
         div()
-            .h(px(32.))
-            .w_full()
-            .flex_shrink_0()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(px(CAPTION_HEIGHT))
             .flex()
             .items_center()
             .child(
@@ -336,10 +339,12 @@ impl Render for Desktop {
         if !translucent() {
             shell = shell.bg(gpui_rgb(self.theme.tokens.colors.canvas));
         }
-        // The title bar is a child of the shell, so what the application hangs on the shell
-        // (dropped files, keys) covers the whole window.
-        if self.caption {
-            shell = shell.child(self.caption_bar(w));
+        // The shell keeps the whole window, so what the application hangs on it (dropped files,
+        // keys) works over the title bar too. The title bar is painted after the application's
+        // content, so a dialog that covers the shell leaves the window's own buttons usable.
+        let caption = self.caption.then(|| self.caption_bar(w));
+        if caption.is_some() {
+            shell = shell.pt(px(CAPTION_HEIGHT));
         }
         let shell = shell.track_focus(&self.focus).on_key_down(cx.listener(
             |this, e: &KeyDownEvent, w, cx| {
@@ -359,7 +364,11 @@ impl Render for Desktop {
                 cx.notify();
             },
         ));
-        self.draw(shell, w, cx)
+        div()
+            .size_full()
+            .relative()
+            .child(self.draw(shell, w, cx))
+            .children(caption)
     }
 }
 /// Whether the window sits on Mica: Windows has the material (11 22H2 and later) and its
