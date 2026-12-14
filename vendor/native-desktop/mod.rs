@@ -267,9 +267,8 @@ impl Render for Desktop {
         if !translucent() {
             shell = shell.bg(gpui_rgb(self.theme.tokens.colors.canvas));
         }
-        let shell = shell
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
+        let shell = shell.track_focus(&self.focus).on_key_down(cx.listener(
+            |this, e: &KeyDownEvent, w, cx| {
                 if e.keystroke.modifiers.control
                     && e.keystroke.key == "f"
                     && this.page != "no-search"
@@ -284,7 +283,8 @@ impl Render for Desktop {
                     this.key(e, w, cx);
                 }
                 cx.notify();
-            }));
+            },
+        ));
         self.draw(shell, w, cx)
     }
 }
@@ -329,7 +329,8 @@ fn translucent() -> bool {
             "EnableTransparency",
             RRF_RT_REG_DWORD,
             &mut effects,
-        ) && effects[0] == 0 && effects[1] == 0;
+        ) && effects[0] == 0
+            && effects[1] == 0;
         has_mica && !effects_off
     })
 }
