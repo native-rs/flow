@@ -528,7 +528,7 @@ impl FlowView {
             );
         }
         self.mini = mini;
-        let (w, h) = if mini { (440., 212.) } else { self.saved_size };
+        let (w, h) = if mini { (440., 304.) } else { self.saved_size };
         window.resize(gpui::size(px(w), px(h)));
         set_topmost(window, mini);
     }
