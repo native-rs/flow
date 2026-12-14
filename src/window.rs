@@ -83,9 +83,7 @@ pub fn run(queue: Queue) -> Result<(), Box<dyn std::error::Error>> {
             match events.recv_timeout(Duration::from_millis(270)) {
                 Ok(cmd) => {
                     changed = true;
-                    message = draft
-                        .perform(&queue, cmd)
-                        .unwrap_or_else(|e| e.to_string());
+                    message = draft.perform(&queue, cmd).unwrap_or_else(|e| e.to_string());
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -429,7 +427,11 @@ fn set_topmost(window: &Window, topmost: bool) {
         unsafe {
             SetWindowPos(
                 hwnd as _,
-                if topmost { HWND_TOPMOST } else { HWND_NOTOPMOST },
+                if topmost {
+                    HWND_TOPMOST
+                } else {
+                    HWND_NOTOPMOST
+                },
                 0,
                 0,
                 0,
@@ -665,10 +667,8 @@ impl FlowView {
                 }
                 let trace = |path: &mut gpui::PathBuilder| {
                     for pair in points[1..].windows(2) {
-                        let mid = gpui::point(
-                            (pair[0].x + pair[1].x) / 2.,
-                            (pair[0].y + pair[1].y) / 2.,
-                        );
+                        let mid =
+                            gpui::point((pair[0].x + pair[1].x) / 2., (pair[0].y + pair[1].y) / 2.);
                         path.curve_to(mid, pair[0]);
                     }
                     path.line_to(points[points.len() - 1]);
@@ -720,13 +720,12 @@ impl FlowView {
         payload: Value,
         cx: &mut Context<Self>,
     ) -> Button {
-        let mut btn = Button::new(id.into(), label.into()).on_click(cx.listener(
-            move |this, _, _, cx| {
+        let mut btn =
+            Button::new(id.into(), label.into()).on_click(cx.listener(move |this, _, _, cx| {
                 this.confirm_clear = false;
                 (this.send)(payload.clone());
                 cx.notify();
-            },
-        ));
+            }));
         if primary {
             btn = btn.primary();
         }
@@ -765,7 +764,11 @@ impl FlowView {
                 .into_iter()
                 .flatten()
                 .find(|j| !active(j));
-            let mut foot = div().flex().items_center().gap(dip(m.gap_sm)).child(div().flex_1());
+            let mut foot = div()
+                .flex()
+                .items_center()
+                .gap(dip(m.gap_sm))
+                .child(div().flex_1());
             view = match last {
                 Some(j) => {
                     let files = j["files"].as_u64().unwrap_or(0);
@@ -819,7 +822,13 @@ impl FlowView {
                                 folder(&j["destination"])
                             )),
                     )
-                    .child(self.graph(id, if done { 1. } else { ratio as f32 }, done, String::new(), cx))
+                    .child(self.graph(
+                        id,
+                        if done { 1. } else { ratio as f32 },
+                        done,
+                        String::new(),
+                        cx,
+                    ))
                     .child(
                         div()
                             .text_size(dip(ty.secondary_size))
@@ -879,7 +888,11 @@ impl FlowView {
             "failed" => "Требуется проверка".to_owned(),
             _ if files > 0 => format!(
                 "{} {files} {}",
-                if moving { "Перенос" } else { "Копирование" },
+                if moving {
+                    "Перенос"
+                } else {
+                    "Копирование"
+                },
                 plural(files, ["файла", "файлов", "файлов"])
             ),
             _ if moving => "Перенос".to_owned(),
@@ -1026,12 +1039,12 @@ impl FlowView {
             .child(self.cmd_button("folder", "Папка", false, json!({"cmd": "folder"}), cx))
             .child(self.cmd_button("paste", "Вставить", false, json!({"cmd": "paste"}), cx))
             .child(div().flex_1())
-            .child(
-                Button::new("mini", "Компактно").on_click(cx.listener(|this, _, window, cx| {
+            .child(Button::new("mini", "Компактно").on_click(cx.listener(
+                |this, _, window, cx| {
                     this.set_mini(true, window);
                     cx.notify();
-                })),
-            );
+                },
+            )));
 
         let mut draft_box = div()
             .flex()
@@ -1151,7 +1164,8 @@ impl FlowView {
             }
             if n > 0 && draft["destination"].is_string() {
                 let policy = self.policy.clone();
-                for (mode, label) in [("copy", "Копировать"), ("move", "Перенести")] {
+                for (mode, label) in [("copy", "Копировать"), ("move", "Перенести")]
+                {
                     ops = ops.child(self.cmd_button(
                         mode,
                         label,
@@ -1227,14 +1241,12 @@ impl FlowView {
                     );
                 if self.confirm_clear {
                     header = header
-                        .child(
-                            Button::new("dismiss", "Назад").on_click(cx.listener(
-                                |this, _, _, cx| {
-                                    this.confirm_clear = false;
-                                    cx.notify();
-                                },
-                            )),
-                        )
+                        .child(Button::new("dismiss", "Назад").on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.confirm_clear = false;
+                                cx.notify();
+                            },
+                        )))
                         .child(
                             Button::new("clear-confirm", "Очистить историю")
                                 .destructive()
@@ -1245,14 +1257,12 @@ impl FlowView {
                                 })),
                         );
                 } else {
-                    header = header.child(
-                        Button::new("clear", "Очистить").on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.confirm_clear = true;
-                                cx.notify();
-                            },
-                        )),
-                    );
+                    header = header.child(Button::new("clear", "Очистить").on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.confirm_clear = true;
+                            cx.notify();
+                        },
+                    )));
                 }
                 list = list.child(header);
             }
@@ -1429,10 +1439,7 @@ impl Render for FlowView {
 
         let mut frame = Frame::new("Flow").content(content).on_key(on_key);
         if !self.mini {
-            let msg = self.data["message"]
-                .as_str()
-                .unwrap_or("")
-                .to_owned();
+            let msg = self.data["message"].as_str().unwrap_or("").to_owned();
             frame = frame.status(msg, "Ctrl+M");
         }
         frame
