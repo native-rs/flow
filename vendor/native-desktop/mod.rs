@@ -28,6 +28,8 @@ pub struct Desktop {
     pub theme_name: String,
     pub send: SendAction,
     pub hwnd: usize,
+    name: &'static str,
+    caption: bool,
     _subscriptions: Vec<Subscription>,
 }
 fn palette(theme: &str, w: &Window) -> NativeTheme {
@@ -46,7 +48,72 @@ fn palette(theme: &str, w: &Window) -> NativeTheme {
     })
 }
 impl Desktop {
+    /// The window's own title bar, as in Path: the mark, the name and thin caption buttons. Windows
+    /// does the dragging, snapping and the buttons' actions through the control areas.
+    fn caption_bar(&self, w: &Window) -> Div {
+        let c = self.theme.tokens.colors;
+        let m = self.theme.tokens.metrics;
+        let button = |id: &'static str, icon: Icon, area: WindowControlArea, close: bool| {
+            let ink = if close { c.action_text } else { c.ink };
+            let (hover, pressed) = if close {
+                (gpui_rgb(c.danger), gpui_rgb(c.danger_pressed))
+            } else {
+                (gpui_rgb(c.hover), gpui_rgb(c.pressed))
+            };
+            div()
+                .id(id)
+                .w(px(46.))
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .occlude()
+                .window_control_area(area)
+                .hover(move |s| s.bg(hover).text_color(gpui_rgb(ink)))
+                .active(move |s| s.bg(pressed))
+                .child(self.theme.icon(icon).text_size(px(10.)))
+        };
+        let size = if w.is_maximized() {
+            Icon::WindowRestore
+        } else {
+            Icon::WindowMaximize
+        };
+        div()
+            .h(px(32.))
+            .w_full()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .child(
+                div()
+                    .id("caption-drag")
+                    .flex_1()
+                    .h_full()
+                    .pl(px(f32::from(m.gap_md)))
+                    .flex()
+                    .items_center()
+                    .gap(px(f32::from(m.gap_sm)))
+                    .window_control_area(WindowControlArea::Drag)
+                    .child(self.theme.mark(14.))
+                    .child(div().text_size(px(12.)).child(self.name)),
+            )
+            .child(button(
+                "caption-min",
+                Icon::WindowMinimize,
+                WindowControlArea::Min,
+                false,
+            ))
+            .child(button("caption-max", size, WindowControlArea::Max, false))
+            .child(button(
+                "caption-close",
+                Icon::WindowClose,
+                WindowControlArea::Close,
+                true,
+            ))
+    }
     fn new(
+        name: &'static str,
+        caption: bool,
         placeholder: &'static str,
         start: Start,
         w: &mut Window,
@@ -103,6 +170,8 @@ impl Desktop {
             previews: Default::default(),
             theme,
             hwnd,
+            name,
+            caption,
             query,
             focus,
             send,
@@ -263,10 +332,14 @@ impl Desktop {
 }
 impl Render for Desktop {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut shell = self.theme.window_surface();
+        let mut frame = self.theme.window_surface();
         if !translucent() {
-            shell = shell.bg(gpui_rgb(self.theme.tokens.colors.canvas));
+            frame = frame.bg(gpui_rgb(self.theme.tokens.colors.canvas));
         }
+        if self.caption {
+            frame = frame.child(self.caption_bar(w));
+        }
+        let shell = div().flex_1().min_h_0().flex().flex_col();
         let shell = shell.track_focus(&self.focus).on_key_down(cx.listener(
             |this, e: &KeyDownEvent, w, cx| {
                 if e.keystroke.modifiers.control
@@ -285,7 +358,7 @@ impl Render for Desktop {
                 cx.notify();
             },
         ));
-        self.draw(shell, w, cx)
+        frame.child(self.draw(shell, w, cx))
     }
 }
 /// Whether the window sits on Mica: Windows has the material (11 22H2 and later) and its
@@ -353,6 +426,7 @@ pub fn open(
         let options = WindowOptions {
             titlebar: (!popup).then(|| TitlebarOptions {
                 title: Some(name.into()),
+                appears_transparent: true,
                 ..Default::default()
             }),
             kind: if popup {
@@ -379,7 +453,10 @@ pub fn open(
             ..Default::default()
         };
         let opened = cx.open_window(options, move |w, cx| {
-            cx.new(|cx| Desktop::new(placeholder, start, w, cx))
+            cx.new(|cx| {
+                let short = name.rsplit(" / ").next().unwrap_or(name);
+                Desktop::new(short, !popup, placeholder, start, w, cx)
+            })
         });
         cx.spawn(async move |cx| match opened.await {
             Ok(handle) => {

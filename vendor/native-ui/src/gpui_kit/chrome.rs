@@ -25,6 +25,37 @@ impl NativeTheme {
             .text_size(px(f32::from(self.tokens.typography.body_size)))
     }
 
+    /// The native. mark: two equal bars with an offset and a dot, on a 24 × 24 grid.
+    pub fn mark(&self, size: f32) -> Div {
+        let unit = size / 24.0;
+        let ink = gpui_rgb(self.tokens.colors.ink);
+        let bar = |x: f32, y: f32| {
+            div()
+                .absolute()
+                .left(px(x * unit))
+                .top(px(y * unit))
+                .w(px(13.0 * unit))
+                .h(px(5.6 * unit))
+                .rounded(px(2.8 * unit))
+                .bg(ink)
+        };
+        div()
+            .relative()
+            .flex_shrink_0()
+            .size(px(size))
+            .child(bar(3.0, 5.2))
+            .child(bar(8.0, 13.2))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(2.2 * unit))
+                    .top(px(13.8 * unit))
+                    .size(px(4.4 * unit))
+                    .rounded(px(2.2 * unit))
+                    .bg(ink),
+            )
+    }
+
     /// Titlebar with app title and right-aligned action slot.
     pub fn titlebar(&self, title: impl Into<SharedString>, subtitle: Option<SharedString>) -> Div {
         let mut left = div()

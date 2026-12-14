@@ -50,7 +50,7 @@ pub fn run(queue: Queue) -> Result<(), Box<dyn std::error::Error>> {
     desktop::open(
         "native. / Flow",
         (810., 560.),
-        (404., 208.),
+        (404., 240.),
         false,
         "",
         Box::new(move |target| {
@@ -487,7 +487,7 @@ impl Desktop {
                 }
                 let old = &self.local["size"];
                 w.resize(if mini {
-                    gpui::size(px(440.), px(212.))
+                    gpui::size(px(440.), px(244.))
                 } else {
                     gpui::size(
                         px(old[0].as_f64().unwrap_or(810.) as f32),
