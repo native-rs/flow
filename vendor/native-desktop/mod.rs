@@ -332,14 +332,15 @@ impl Desktop {
 }
 impl Render for Desktop {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut frame = self.theme.window_surface();
+        let mut shell = self.theme.window_surface();
         if !translucent() {
-            frame = frame.bg(gpui_rgb(self.theme.tokens.colors.canvas));
+            shell = shell.bg(gpui_rgb(self.theme.tokens.colors.canvas));
         }
+        // The title bar is a child of the shell, so what the application hangs on the shell
+        // (dropped files, keys) covers the whole window.
         if self.caption {
-            frame = frame.child(self.caption_bar(w));
+            shell = shell.child(self.caption_bar(w));
         }
-        let shell = div().flex_1().min_h_0().flex().flex_col();
         let shell = shell.track_focus(&self.focus).on_key_down(cx.listener(
             |this, e: &KeyDownEvent, w, cx| {
                 if e.keystroke.modifiers.control
@@ -358,7 +359,7 @@ impl Render for Desktop {
                 cx.notify();
             },
         ));
-        frame.child(self.draw(shell, w, cx))
+        self.draw(shell, w, cx)
     }
 }
 /// Whether the window sits on Mica: Windows has the material (11 22H2 and later) and its
