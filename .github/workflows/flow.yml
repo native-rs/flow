@@ -123,7 +123,11 @@ jobs:
         with:
           name: preview-setup
           path: publish
-      - name: Publish verified Windows Preview
+      - uses: actions/download-artifact@v6
+        with:
+          name: flow-windows-x64
+          path: publish/stable
+      - name: Publish both verified Windows installer families
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -134,18 +138,62 @@ jobs:
           tag="v$version"
           cd publish
           asset="Flow-Preview-Setup-${version}-x64.exe"
-          test -s "$asset"
-          sha256sum "$asset" > "$asset.sha256"
-          sha256sum -c "$asset.sha256"
+          stable="Flow-Setup-${version}-x64.exe"
           if gh release view "$tag" --json isDraft,isPrerelease,assets > "$RUNNER_TEMP/existing.json"; then
-            jq -e --arg file "$asset" '.isPrerelease and (.isDraft | not) and (.assets | map(.name) | index($file) != null and index($file + ".sha256") != null)' "$RUNNER_TEMP/existing.json"
-            echo "Version already published. Existing assets kept."
+            jq -e --arg preview "$asset" --arg stable "$stable" '
+              def installer($n):
+                (.assets | map(.name)) as $names
+                | ($names | index($n)) != null
+                  and ($names | index($n + ".sha256")) != null;
+              (.isDraft | not) and installer($preview) and (.isPrerelease or installer($stable))
+            ' "$RUNNER_TEMP/existing.json"
+            echo "Version already published. Existing metadata and files kept."
             exit 0
+          fi
+          # Both archives were created and tested on Windows in this exact workflow run.
+          # Do not publish a tag with an incomplete or renamed setup family.
+          test -s "$asset"
+          test -s "stable/$stable"
+          mv "stable/$stable" "$stable"
+          cmp -s "$asset" "$stable" && { echo "::error::Setup families must not be byte-for-byte copies"; exit 1; }
+          sha256sum "$asset" > "$asset.sha256"
+          sha256sum "$stable" > "$stable.sha256"
+          sha256sum -c "$asset.sha256" "$stable.sha256"
+          notes="$GITHUB_WORKSPACE/release-notes/$tag.md"
+          if ! test -s "$notes" || ! grep -Eq '^[-*] [^[:space:]]' "$notes"; then
+            echo "::error::Добавь список изменений в release-notes/$tag.md"
+            exit 1
           fi
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
           if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
             test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
           fi
-          gh release create "$tag" "$asset" "$asset.sha256" --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "Flow $version Preview" --notes "Windows 11 x64. Установщик $asset и контрольная сумма SHA-256."
-          gh release view "$tag" --json url,assets,isPrerelease
+          previous="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          python3 - "$previous" "$tag" <<'PYTHON'
+          import re, sys
+          def semver(tag):
+            if not re.fullmatch(r'v\d+\.\d+\.\d+', tag):
+              raise SystemExit(f'Expected a stable version tag, got {tag}')
+            return tuple(map(int, tag[1:].split('.')))
+          if not semver(sys.argv[1]) < semver(sys.argv[2]):
+            raise SystemExit(f'Refusing to replace Latest {sys.argv[1]} with {sys.argv[2]}')
+          PYTHON
+          # GH CLI uploads files to a draft before publishing a release created with assets.
+          gh release create "$tag" "$stable" "$stable.sha256" "$asset" "$asset.sha256" \
+            --target "$GITHUB_SHA" --latest --title "Flow $version" --notes-file "$notes"
+          for attempt in {1..5}; do
+            if test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$tag"; then break; fi
+            sleep 2
+          done
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$tag"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > "$RUNNER_TEMP/published.json"
+          jq -e --arg tag "$tag" '.draft == false and .prerelease == false and .tag_name == $tag' "$RUNNER_TEMP/published.json"
+          for file in "$stable" "$stable.sha256" "$asset" "$asset.sha256"; do
+            expected="sha256:$(sha256sum "$file" | cut -d ' ' -f1)"
+            jq -e --arg n "$file" --arg sha "$expected" '
+              [.assets[] | select(.name == $n)] | length == 1
+              and .[0].digest == $sha and .[0].state == "uploaded"
+            ' "$RUNNER_TEMP/published.json" > /dev/null
+          done
+          gh release view "$tag" --json url,assets,isPrerelease,isDraft
