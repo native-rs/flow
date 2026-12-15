@@ -18,6 +18,13 @@ const COMPACT: f32 = 228.;
 const EXPANDED: f32 = 328.;
 const QUEUE: f32 = 546.;
 const INSET: f32 = native_ui::desktop::FLOW_PADDING as f32;
+pub(crate) fn starting_size(queue: bool) -> (f32, f32) {
+    (
+        native_ui::desktop::FLOW_WIDTH as f32,
+        if queue { QUEUE } else { COMPACT },
+    )
+}
+
 const CHART: f32 = native_ui::desktop::FLOW_CHART_HEIGHT as f32;
 
 macro_rules! glyph {
@@ -198,7 +205,10 @@ impl Desktop {
         if let Some(j) = following(&update) {
             let changed = self.local["shown"] != j["id"];
             if changed {
-                let fresh = !jobs(&self.data).any(|old| old["id"] == j["id"]);
+                // The first snapshot may arrive before HWND initialization ends.
+                // Keep the command-line view; only auto-follow a new job after startup.
+                let fresh = self.data["apps"].is_array()
+                    && !jobs(&self.data).any(|old| old["id"] == j["id"]);
                 if fresh && !draft(&update) {
                     self.local["queue"] = json!(false);
                     self.local["inline_queue"] = json!(false);

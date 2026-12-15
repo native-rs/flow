@@ -29,6 +29,7 @@ fn main() {
             ("merge", 348.),
             ("queue", 540.),
             ("manager", 546.),
+            ("cold-manager", 546.),
             ("cancel", 248.),
             ("done", 228.),
             ("long", 328.),
@@ -39,6 +40,9 @@ fn main() {
             } else {
                 552.
             };
+            if case == "cold-manager" {
+                assert_eq!(presentation::starting_size(true), (width, height));
+            }
             let handle = app
                 .open_window(size(px(width), px(height)), |w, cx| {
                     cx.new(|cx| fixture(case, height, theme, w, cx))
@@ -120,6 +124,7 @@ fn fixture(
                 rx,
             )
         }),
+        case == "cold-manager",
         w,
         cx,
     );
@@ -170,7 +175,7 @@ fn fixture(
                 "Копия документа с очень длинным названием и большим количеством подписей и примечаний (21).pdf"
             );
         }
-        "queue" | "manager" => {
+        "queue" | "manager" | "cold-manager" => {
             let mut b = j.clone();
             b["id"] = json!("second");
             b["progress"]["state"] = json!("queued");
@@ -186,7 +191,9 @@ fn fixture(
         _ => {}
     }
     jobs.insert(0, j);
-    v.local["shown"] = json!("first");
+    if case != "cold-manager" {
+        v.local["shown"] = json!("first");
+    }
     v.local["history"] = json!(history);
     v.receive(
         json!({"core":{"theme":theme},"apps":jobs,"draft":{"sources":[]},"path":true}),
@@ -194,6 +201,12 @@ fn fixture(
         cx,
     );
     v.sync_theme(w, cx);
+    if case == "cold-manager" {
+        assert!(
+            v.local["queue"] == true,
+            "startup snapshot replaced the explicit queue view"
+        );
+    }
     if matches!(case, "details" | "paused" | "long") {
         v.act(json!({"ui":"details"}), w, cx);
     }

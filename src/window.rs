@@ -9,18 +9,18 @@ use std::{
 };
 use windows_sys::{Win32::UI::WindowsAndMessaging::*, w};
 pub fn run(queue: Queue, show_queue: bool) -> Result<(), Box<dyn std::error::Error>> {
-    // A one-way local activation flag, never clipboard data or arbitrary actions.
-    // The primary instance consumes it when it publishes its next UI snapshot.
+    // A one-way activation flag from a secondary instance to the open window.
+    // Cold starts carry their mode directly through window creation instead.
     let activation = queue.0.join("show-queue");
-    if show_queue {
-        std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&activation)?;
-    }
     let _guard = match SingleInstance::acquire(&ID[7..]) {
         Ok(g) => g,
         Err(native_bridge::instance::InstanceError::AlreadyRunning) => {
+            if show_queue {
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&activation)?;
+            }
             unsafe {
                 let old = FindWindowW(null(), w!("native. / Flow"));
                 if !old.is_null() {
@@ -57,10 +57,11 @@ pub fn run(queue: Queue, show_queue: bool) -> Result<(), Box<dyn std::error::Err
     });
     desktop::open(
         "native. / Flow",
-        (native_ui::desktop::FLOW_WIDTH as f32, 228.),
+        crate::presentation::starting_size(show_queue),
         (430., 228.),
         false,
         "",
+        show_queue,
         Box::new(move |target| {
             let (send, events) = mpsc::sync_channel::<Command>(32);
             let (publish, updates) = async_channel::bounded::<Value>(8);

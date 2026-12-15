@@ -70,8 +70,8 @@ function Client-Height ($app) {
   if (!$dpi) { return 0 }
   return ($rect.b - $rect.t) * 96.0 / $dpi
 }
-function Wait-Layout ($app, [int]$target) {
-  Wait-Until { [math]::Abs((Client-Height $app) - $target) -le 15 } "window height $target (was $(Client-Height $app))"
+function Wait-Layout ($app, [int]$target, [string]$step = "window layout") {
+  Wait-Until { [math]::Abs((Client-Height $app) - $target) -le 15 } "$step; expected height $target"
 }
 function Click-InWindow ($app, [double]$x, [double]$y) {
   $app.Refresh()
@@ -140,14 +140,16 @@ try {
 
   # Cold activation opens the queue; a second activation brings back that same process and queue.
   $app = Start-Process -FilePath $env:FLOW_TEST_EXE -ArgumentList '--show-queue' -PassThru
-  Wait-Layout $app 546
+  Wait-Layout $app 546 'cold --show-queue'
+  Save-Window $app 'frames/003-queue-cold'
   Click-InWindow $app 521 61
   Wait-Layout $app 228
   $show = Start-Process -FilePath $env:FLOW_TEST_EXE -ArgumentList '--show-queue' -PassThru
   if (!$show.WaitForExit(9000) -or $show.ExitCode) { throw 'queue activation failed' }
   $instances = @(Get-Process Flow | Where-Object Path -eq $env:FLOW_TEST_EXE)
   if ($instances.Count -ne 1 -or $instances[0].Id -ne $app.Id -or $app.Id -eq $originalId) { throw 'expected a single restarted Flow window' }
-  Wait-Layout $app 546
+  Wait-Layout $app 546 'warm --show-queue'
+  Save-Window $app 'frames/004-queue-warm'
   Click-InWindow $app 521 61
   Wait-Layout $app 228
   Click-InWindow $app 469 78
