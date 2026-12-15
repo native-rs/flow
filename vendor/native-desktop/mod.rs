@@ -8,6 +8,7 @@ use native_ui::{
     Button, ColorScheme, Icon, Interaction,
     gpui_kit::{NativeTheme, gpui_rgb},
 };
+#[cfg(windows)]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde_json::{Value, json};
 
@@ -46,12 +47,14 @@ fn palette(theme: &str, w: &Window) -> NativeTheme {
     })
 }
 impl Desktop {
-    fn new(
+    pub(crate) fn new(
         placeholder: &'static str,
         start: Start,
+        initial_queue: bool,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        #[cfg(windows)]
         let hwnd = match HasWindowHandle::window_handle(w)
             .expect("native window handle")
             .as_raw()
@@ -59,6 +62,8 @@ impl Desktop {
             RawWindowHandle::Win32(win) => win.hwnd.get() as usize,
             _ => unreachable!(),
         };
+        #[cfg(not(windows))]
+        let hwnd = 0;
         let theme = palette("system", w);
         cx.set_global(theme);
         let query = cx.new(|cx| InputState::new(placeholder, cx));
@@ -112,7 +117,7 @@ impl Desktop {
             scroll: ScrollHandle::new(),
             theme_name: "system".into(),
             data: json!({}),
-            local: json!({}),
+            local: json!({"queue":initial_queue}),
             _subscriptions: subscriptions,
         }
     }
@@ -293,6 +298,7 @@ pub fn open(
     minimum: (f32, f32),
     popup: bool,
     placeholder: &'static str,
+    initial_queue: bool,
     start: Start,
 ) {
     gpui_platform::application().run(move |cx| {
@@ -306,6 +312,7 @@ pub fn open(
         let options = WindowOptions {
             titlebar: (!popup).then(|| TitlebarOptions {
                 title: Some(name.into()),
+                appears_transparent: true,
                 ..Default::default()
             }),
             kind: if popup {
@@ -326,7 +333,7 @@ pub fn open(
             ..Default::default()
         };
         let opened = cx.open_window(options, move |w, cx| {
-            cx.new(|cx| Desktop::new(placeholder, start, w, cx))
+            cx.new(|cx| Desktop::new(placeholder, start, initial_queue, w, cx))
         });
         cx.spawn(async move |cx| match opened.await {
             Ok(handle) => {

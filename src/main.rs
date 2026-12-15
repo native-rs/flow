@@ -7,6 +7,8 @@ const ID: &str = "native.flow";
 #[path = "../vendor/native-desktop/mod.rs"]
 mod desktop;
 #[cfg(windows)]
+mod presentation;
+#[cfg(windows)]
 mod window;
 
 fn main() {
@@ -67,7 +69,7 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
     }
     #[cfg(windows)]
     {
-        window::run(queue)
+        window::run(queue, arg.as_deref().is_some_and(|s| s == "--show-queue"))
     }
     #[cfg(not(windows))]
     {

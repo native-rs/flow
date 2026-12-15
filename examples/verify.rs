@@ -11,6 +11,38 @@ fn main() {
         time::{Duration, Instant},
     };
     let q = Queue::current().unwrap();
+    // Assert the result of a real transfer driven through the Windows desktop UI.
+    if let Some(report) = std::env::var_os("FLOW_TEST_VERIFY_HOLD") {
+        let data: serde_json::Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+        let id = data["id"].as_str().unwrap();
+        q.set_limit(0).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let job = q.read(id).unwrap();
+            if job.state == "done" {
+                assert_eq!(job.skipped, 0);
+                assert_eq!(job.bytes, job.total);
+                break;
+            }
+            assert!(
+                job.state != "failed" && Instant::now() < deadline,
+                "{job:?}"
+            );
+            thread::sleep(Duration::from_millis(100));
+        }
+        let source = std::path::Path::new(data["source"].as_str().unwrap());
+        let target = std::path::Path::new(data["target"].as_str().unwrap());
+        for entry in source.read_dir().unwrap() {
+            let entry = entry.unwrap();
+            assert_eq!(
+                fs::read(entry.path()).unwrap(),
+                fs::read(target.join(entry.file_name())).unwrap()
+            );
+        }
+        fs::remove_dir_all(source.parent().unwrap()).unwrap();
+        println!("Window-driven pause, resume, close and restarted transfer verified.");
+        return;
+    }
     let c = Catalog::current().unwrap();
     let exe = c
         .resolve("native.flow", Some("flow.transfer.submit"))
@@ -146,11 +178,11 @@ fn main() {
         assert!(scratch.path().join("Данные/Пусто").is_dir());
     }
     // For the window pictures: leave one slow copy running after this program exits.
-    if std::env::var_os("FLOW_TEST_HOLD").is_some() {
+    if let Some(report) = std::env::var_os("FLOW_TEST_HOLD") {
         let hold = temp.keep();
         let big = hold.join("Архив 2026");
         fs::create_dir_all(&big).unwrap();
-        for n in 1..=12 {
+        for n in 1..=32 {
             fs::write(big.join(format!("часть {n}.bin")), &bytes).unwrap();
         }
         fs::create_dir_all(hold.join("Диск")).unwrap();
@@ -169,7 +201,17 @@ fn main() {
         .unwrap();
         assert_eq!(flow::call(&c, &req).unwrap().status, Status::Accepted);
         wait(&id, "running");
-        thread::sleep(Duration::from_secs(3));
+        fs::write(
+            report,
+            serde_json::to_vec(&serde_json::json!({
+                "id":id,
+                "status":q.0.join("status").join(format!("{id}.json")),
+                "source":big,
+                "target":hold.join("Диск").join("Архив 2026")
+            }))
+            .unwrap(),
+        )
+        .unwrap();
     }
     println!("Transfer, verification, status, collision, cancellation, merge and resume passed.");
 }
