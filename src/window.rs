@@ -50,7 +50,7 @@ pub fn run(queue: Queue) -> Result<(), Box<dyn std::error::Error>> {
     desktop::open(
         "native. / Flow",
         (810., 560.),
-        (404., 208.),
+        (464., 324.),
         false,
         "",
         Box::new(move |target| {
@@ -487,7 +487,7 @@ impl Desktop {
                 }
                 let old = &self.local["size"];
                 w.resize(if mini {
-                    gpui::size(px(440.), px(212.))
+                    gpui::size(px(f32::from(native_ui::desktop::FLOW_WIDTH)), px(330.))
                 } else {
                     gpui::size(
                         px(old[0].as_f64().unwrap_or(810.) as f32),
@@ -544,7 +544,12 @@ impl Desktop {
             .filter(|_| self.local["shown"] == *id)
             .filter_map(Value::as_u64)
             .collect();
-        let ink = if live { c.action } else { c.muted };
+        let ink = match (live, self.theme.scheme) {
+            (false, _) => c.muted,
+            (_, native_ui::ColorScheme::Light) => native_ui::Rgb::from_hex(0x1f6b45),
+            (_, native_ui::ColorScheme::Dark) => native_ui::Rgb::from_hex(0x8fd3a8),
+        };
+        let rule = gpui_rgb(c.rule);
         let (line, fill) = (gpui_rgb(ink), gpui_rgba(ink, 0x26));
         let own = self.local["shown"] == *id;
         let (step, eased) = if own { self.motion() } else { (1., 0.) };
@@ -563,6 +568,20 @@ impl Desktop {
                 }
                 let (x, y) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
                 let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+                let mut grid = gpui::PathBuilder::stroke(px(1.));
+                for col in 1..20 {
+                    let gx = px(x + w * col as f32 / 20.);
+                    grid.move_to(gpui::point(gx, px(y)));
+                    grid.line_to(gpui::point(gx, px(y + h)));
+                }
+                for row in 1..4 {
+                    let gy = px(y + h * row as f32 / 4.);
+                    grid.move_to(gpui::point(px(x), gy));
+                    grid.line_to(gpui::point(px(x + w), gy));
+                }
+                if let Ok(grid) = grid.build() {
+                    window.paint_path(grid, rule);
+                }
                 let points: Vec<gpui::Point<gpui::Pixels>> =
                     native_flow::compact::curve(&speeds, slide, full, w * share, h)
                         .into_iter()
@@ -598,17 +617,29 @@ impl Desktop {
         .size_full();
         div()
             .relative()
-            .h(px(56.))
-            .rounded(px(4.))
+            .h(px(f32::from(native_ui::desktop::FLOW_CHART_HEIGHT)))
+            .border_1()
+            .border_color(rule)
             .overflow_hidden()
-            .bg(gpui_rgb(c.pressed))
+            .bg(gpui_rgb(c.paper))
             .child(curve)
+            .child(
+                div()
+                    .absolute()
+                    .bottom(px(0.))
+                    .left(px(0.))
+                    .w(gpui::relative(share))
+                    .h(px(3.))
+                    .bg(line),
+            )
             .child(
                 div()
                     .absolute()
                     .top(px(4.))
                     .right(px(8.))
-                    .child(self.caption(label)),
+                    .bg(gpui_rgb(c.paper))
+                    .px(px(4.))
+                    .child(self.caption(label).text_color(gpui_rgb(c.ink))),
             )
     }
     /// The compact view: one transfer, what is left, the speed graph.
@@ -621,7 +652,15 @@ impl Desktop {
             .filter(|j| active(j))
             .collect();
         let more = self.button("more", "Подробнее", false, json!({"ui":"mini"}), cx);
-        let mut view = div().flex_1().flex().flex_col().p(px(16.)).gap(px(8.));
+        let c = self.theme.tokens.colors;
+        let mut view = div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .bg(gpui_rgb(c.paper))
+            .px(px(f32::from(native_ui::desktop::FLOW_PADDING)))
+            .py(px(14.))
+            .gap(px(9.));
         let Some(j) = shown(&self.data) else {
             // Nothing is running: show the result of the last transfer.
             let last = self.data["apps"]
@@ -717,6 +756,14 @@ impl Desktop {
             "verifying" => "Проверка копии".to_owned(),
             "finishing" => "Завершение".to_owned(),
             "failed" => "Требуется проверка".to_owned(),
+            "running" if total > 0 => {
+                let percent = (share * 100.).floor().min(99.);
+                if moving {
+                    format!("Перенесено {percent} %")
+                } else {
+                    format!("Скопировано {percent} %")
+                }
+            }
             _ if files > 0 => format!(
                 "{} {files} {}",
                 if moving {
@@ -756,7 +803,8 @@ impl Desktop {
             },
         );
 
-        let mut commands = line();
+        let mut commands = div().flex().items_center().gap(px(6.));
+        let mut controls = div().flex().items_center().gap(px(6.));
         for (action, label, allowed) in [
             (
                 "pause",
@@ -786,34 +834,84 @@ impl Desktop {
             ),
         ] {
             if allowed {
-                commands = commands.child(self.button(
-                    format!("{id}-{action}"),
-                    label,
-                    false,
-                    json!({"cmd":"update","id":id,"action":action}),
-                    cx,
-                ));
+                let request = json!({"cmd":"update","id":id,"action":action});
+                let icon = match action {
+                    "pause" => Some(Icon::Pause),
+                    "resume" if state == "paused" => Some(Icon::Play),
+                    "cancel" => Some(Icon::Cancel),
+                    _ => None,
+                };
+                if let Some(icon) = icon {
+                    controls = controls.child(
+                        self.theme
+                            .icon_button(Default::default(), icon)
+                            .id(format!("{id}-{action}"))
+                            .cursor_pointer()
+                            .hover(move |d| d.bg(gpui_rgb(c.hover)))
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.act(request.clone(), w, cx);
+                                cx.notify();
+                            })),
+                    );
+                } else {
+                    commands = commands.child(self.button(
+                        format!("{id}-{action}"),
+                        label,
+                        false,
+                        request,
+                        cx,
+                    ));
+                }
             }
         }
-        if jobs.len() > 1 {
-            let waiting = jobs.len() as u64 - 1;
-            commands = commands.child(self.caption(format!("и ещё {waiting} в очереди")));
-        }
-        view = view
-            .child(
-                div()
-                    .flex()
-                    .items_baseline()
-                    .gap(px(8.))
-                    .child(self.heading(title).flex_1().min_w_0().truncate())
-                    .child(self.heading(format!("{:.0} %", share * 100.))),
-            )
-            .child(self.caption(route))
-            .child(graph)
-            .child(self.caption(detail))
-            .child(div().flex_1())
-            .child(commands.child(div().flex_1()).child(more));
-        view
+        let status = if jobs.len() > 1 {
+            format!("Ещё в очереди · {}", jobs.len() - 1)
+        } else {
+            detail
+        };
+        let counter = if total > 0 {
+            format!("{} из {}", size(bytes), size(total))
+        } else {
+            size(bytes)
+        };
+        let current = folder(&j["current"]);
+        view.child(
+            div()
+                .flex()
+                .items_center()
+                .child(self.heading(title).text_size(px(20.)).flex_1().truncate())
+                .child(controls),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(self.theme.icon(Icon::Folder))
+                .child(div().truncate().child(route)),
+        )
+        .child(graph)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(div().truncate().flex_1().child(current))
+                .child(self.caption(counter).flex_shrink_0()),
+        )
+        .child(div().flex_1())
+        .child(
+            div()
+                .border_t_1()
+                .border_color(gpui_rgb(c.rule))
+                .pt(px(6.))
+                .flex()
+                .items_center()
+                .child(more)
+                .child(div().flex_1())
+                .child(commands)
+                .child(self.caption(status)),
+        )
     }
     pub(crate) fn draw(
         &mut self,

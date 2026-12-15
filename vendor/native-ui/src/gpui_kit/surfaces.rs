@@ -62,7 +62,7 @@ impl NativeTheme {
             .child(label.into())
     }
 
-    /// Navigation item. The current item gets the `selected` fill and the `action` indicator.
+    /// Navigation item. Selection uses only the row fill.
     pub fn nav_item(&self, state: Interaction, label: impl Into<SharedString>) -> Div {
         let colors = self.tokens.colors;
         let metrics = self.tokens.metrics;
@@ -78,11 +78,6 @@ impl NativeTheme {
         } else {
             colors.panel
         };
-        let indicator = if state.selected && !disabled {
-            colors.action
-        } else {
-            fill
-        };
         let mut el = div()
             .h(px(f32::from(metrics.row_height)))
             .pr(px(f32::from(metrics.gap_sm)))
@@ -92,13 +87,7 @@ impl NativeTheme {
             .flex()
             .items_center()
             .gap(px(f32::from(metrics.gap_sm)))
-            .child(
-                div()
-                    .w(px(f32::from(metrics.indicator_width)))
-                    .h(px(f32::from(metrics.indicator_height)))
-                    .rounded(px(f32::from(metrics.indicator_width) / 2.0))
-                    .bg(gpui_rgb(indicator)),
-            )
+            .pl(px(f32::from(metrics.gap_sm)))
             .child(label.into());
         if state.keyboard_focus && !disabled {
             el = el.border_2().border_color(gpui_rgb(colors.focus));
