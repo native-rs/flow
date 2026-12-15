@@ -1,0 +1,61 @@
+name: Flow native. Setup v3 pilot
+
+# Explicit branch only. Does not publish an installer or use a write token.
+on:
+  push:
+    branches: ['pilot/setup-v3']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: setup-v3-pilot-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NATIVE_SETUP_REV: 6ea46237316e0280f25d5ad70cd5cfb167760852
+  PRIOR_SETUP: Flow-Preview-Setup-0.3.2-x64.exe
+  PRIOR_VERSION: 0.3.2
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/pilot/setup-v3'
+    runs-on: windows-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build the unchanged Windows app for its SDK Preview
+        run: |
+          $rc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\rc.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          Push-Location assets
+          try {
+            & $rc.FullName /nologo /fo mark.res mark.rc
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          } finally { Pop-Location }
+          cargo build --locked --release --bins --example verify
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Install exact shared V3 setup tool into runner scratch
+        run: |
+          cargo install --git https://github.com/native-rs/sdk.git --rev $env:NATIVE_SETUP_REV native-setup --locked --root "$env:RUNNER_TEMP\native-setup-v3"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Download exact previous official SDK Preview for verification
+        run: |
+          $uri = "https://github.com/native-rs/flow/releases/download/v$env:PRIOR_VERSION/$env:PRIOR_SETUP"
+          curl.exe --fail --location --retry 2 --output "$env:RUNNER_TEMP\$env:PRIOR_SETUP" $uri
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Check real V3 install, Preview upgrade and remove in this desktop only
+        run: |
+          ./scripts/setup-v3-pilot.ps1 -NativeSetup "$env:RUNNER_TEMP\native-setup-v3\bin\native-setup.exe" -SdkRevision $env:NATIVE_SETUP_REV -PriorSetup "$env:RUNNER_TEMP\$env:PRIOR_SETUP"
+      - name: Upload screenshots and check receipt, never an installer
+        uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: flow-setup-v3-pilot-evidence
+          path: setup-v3-evidence/
+          if-no-files-found: warn
