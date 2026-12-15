@@ -8,6 +8,7 @@ use native_ui::{
     Button, ColorScheme, Icon, Interaction,
     gpui_kit::{NativeTheme, gpui_rgb},
 };
+#[cfg(windows)]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde_json::{Value, json};
 
@@ -46,12 +47,13 @@ fn palette(theme: &str, w: &Window) -> NativeTheme {
     })
 }
 impl Desktop {
-    fn new(
+    pub(crate) fn new(
         placeholder: &'static str,
         start: Start,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        #[cfg(windows)]
         let hwnd = match HasWindowHandle::window_handle(w)
             .expect("native window handle")
             .as_raw()
@@ -59,6 +61,8 @@ impl Desktop {
             RawWindowHandle::Win32(win) => win.hwnd.get() as usize,
             _ => unreachable!(),
         };
+        #[cfg(not(windows))]
+        let hwnd = 0;
         let theme = palette("system", w);
         cx.set_global(theme);
         let query = cx.new(|cx| InputState::new(placeholder, cx));
@@ -306,6 +310,7 @@ pub fn open(
         let options = WindowOptions {
             titlebar: (!popup).then(|| TitlebarOptions {
                 title: Some(name.into()),
+                appears_transparent: true,
                 ..Default::default()
             }),
             kind: if popup {

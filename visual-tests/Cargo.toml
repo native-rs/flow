@@ -1,0 +1,16 @@
+[package]
+name = "flow-visual-tests"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+gpui = { version = "=0.3.0", features = ["test-support"] }
+gpui_platform = { version = "=0.3.0", features = ["test-support"] }
+gpui_renderer_wgpu = { version = "=0.3.0", features = ["test-support"] }
+native-flow = { path = ".." }
+native-ui = { path = "../vendor/native-ui", features = ["gpui"] }
+raw-window-handle = "0.6"
+serde_json = "1"
+unicode-segmentation = "1"
+async-channel = "2"

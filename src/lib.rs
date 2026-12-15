@@ -12,6 +12,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 pub mod compact;
+pub mod progress;
 pub mod transfer;
 
 pub fn clock() -> u64 {
