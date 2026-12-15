@@ -1,0 +1,132 @@
+name: Promote exact verified Windows release
+on:
+  push:
+    branches:
+      - stable-release/flow-v0.3.3
+    paths:
+      - '.github/workflows/promote-stable-release.yml'
+      - 'release-notes/v0.3.3.stable.md'
+permissions: {}
+concurrency:
+  group: stable-release-v0.3.3
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'native-rs/flow' && github.ref == 'refs/heads/stable-release/flow-v0.3.3' && github.event_name == 'push' && !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: 'native-rs/flow'
+      TAG: 'v0.3.3'
+      TITLE: 'Flow 0.3.3'
+      EXPECT_COMMIT: '4fba567000c451e768e39281fe6f63dc6588e5d9'
+      EXPECT_RELEASE: '483004039'
+      EXPECT_RUN: '49512621642'
+      EXPECT_ARTIFACT: '16864989883'
+      EXPECT_ARCHIVE_HASH: '511b286778cef26372498b1d851f0c3295d5b780b85cd7c3ff4a8d7bed2980b8'
+      STABLE_EXE: 'Flow-Setup-0.3.3-x64.exe'
+      EXPECT_EXE_HASH: 'd2ff9a43ff670507599cbcecce42ec657f45849fa3f75e064dd41b24ffc20575'
+      EXPECT_NOTES_FILE: '252e71be833cda53b76ede521d679e181080197d8aeea8352283075497345920'
+      EXPECT_NOTES_BODY: 'c30e978cb7a7583d28d8c3def9e083ed9b85c81573c1ec54d194dbc8fb0398a6'
+      ACCEPT_OLD_NOTES: '59f6bb77a8800c3655263027cfde145884417f583444827d113342729c761f40'
+      ACCEPT_BACKFILL_NOTES: '7710f1f809125adc5996161a8ecb67ff6ed19f4212976363b8f0c1aa70281ce7'
+      EXPECT_PREVIEW: '[{"id":884466591,"name":"Flow-Preview-Setup-0.3.3-x64.exe.sha256","size":99,"digest":"sha256:9f1b5db839e5d3cf8989aec19006384be9f6965bce8fc826a22ea24b6a9f2a68","state":"uploaded"},{"id":884466592,"name":"Flow-Preview-Setup-0.3.3-x64.exe","size":17577675,"digest":"sha256:3c543cb5276d5f3fb1095f3dbc30cdbc4fec63302e8742bd0d08e9a6bdbd39c4","state":"uploaded"}]'
+    steps:
+      - name: Validate artifact, release identity and both package families before promotion
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          api="repos/$REPO/releases/tags/$TAG"
+          test "$(gh api "repos/$REPO/commits/$TAG" --jq .sha)" = "$EXPECT_COMMIT"
+          test "$(gh api "repos/$REPO/commits/main" --jq .sha)" = "$EXPECT_COMMIT"
+          gh api "repos/$REPO/actions/runs/$EXPECT_RUN" | jq -e --arg sha "$EXPECT_COMMIT" '
+            .head_sha == $sha and .head_branch == "main" and .event == "push" and .conclusion == "success"'
+          gh api "repos/$REPO/actions/artifacts/$EXPECT_ARTIFACT" | jq -e --arg hash "$EXPECT_ARCHIVE_HASH" --argjson run "$EXPECT_RUN" '
+            (.expired | not) and .workflow_run.id == $run and .digest == ("sha256:" + $hash)'
+          gh api "repos/$REPO/actions/artifacts/$EXPECT_ARTIFACT/zip" > stable.zip
+          echo "$EXPECT_ARCHIVE_HASH  stable.zip" | sha256sum -c
+          gh api "repos/$REPO/contents/release-notes/$TAG.stable.md?ref=$GITHUB_SHA" --jq .content | base64 --decode > stable-notes.md
+          echo "$EXPECT_NOTES_FILE  stable-notes.md" | sha256sum -c
+          python3 - <<'PY'
+          import os, pathlib, shutil, zipfile
+          name=os.environ['STABLE_EXE']
+          with zipfile.ZipFile('stable.zip') as archive:
+              matches=[f for f in archive.infolist() if pathlib.PurePosixPath(f.filename).name==name]
+              assert len(matches)==1 and not matches[0].is_dir() and 0 < matches[0].file_size < 512*1024*1024
+              with archive.open(matches[0]) as source, open(name,'xb') as output:
+                  shutil.copyfileobj(source,output)
+          PY
+          echo "$EXPECT_EXE_HASH  $STABLE_EXE" | sha256sum -c
+          sha256sum "$STABLE_EXE" > "$STABLE_EXE.sha256"
+          gh api "$api" > before.json
+          verify_asset() {
+            local name="$1" sha size
+            sha=$(sha256sum "$name" | cut -d ' ' -f1)
+            size=$(wc -c < "$name")
+            jq -e --arg n "$name" --arg digest "sha256:$sha" --argjson size "$size" '
+              [.assets[] | select(.name == $n)] | length == 1
+              and .[0].digest == $digest and .[0].state == "uploaded" and .[0].size == $size' "$2" >/dev/null
+          }
+          envelope() {
+            jq -ce --argjson id "$EXPECT_RELEASE" --arg tag "$TAG" --argjson preview "$EXPECT_PREVIEW" '
+              select(.id == $id and .tag_name == $tag and (.draft | not) and (.immutable | not))
+              | {id,tag_name,target_commitish,draft,preview:([.assets[] | {id,name,size,digest,state}]
+                | map(select(.name as $n | any($preview[]; .name == $n))) | sort_by(.id))}
+              | select(.preview == $preview)' "$1"
+          }
+          body_hash() {
+            python3 -c 'import hashlib,json,sys; print(hashlib.sha256((json.load(sys.stdin)["body"] or "").strip().encode()).hexdigest())' < "$1"
+          }
+          test -n "$(envelope before.json)"
+          prerelease="$(jq -er '.prerelease | tostring' before.json)"
+          old="$(body_hash before.json)"
+          if test "$prerelease" = false; then
+            verify_asset "$STABLE_EXE" before.json
+            verify_asset "$STABLE_EXE.sha256" before.json
+            test "$old" = "$EXPECT_NOTES_BODY"
+            test "$(gh api "repos/$REPO/releases/latest" --jq .tag_name)" = "$TAG"
+            echo "Both channels and the regular release are already verified."
+            exit 0
+          fi
+          test "$old" = "$ACCEPT_OLD_NOTES" || test "$old" = "$ACCEPT_BACKFILL_NOTES"
+          upload=()
+          for f in "$STABLE_EXE" "$STABLE_EXE.sha256"; do
+            if jq -e --arg n "$f" 'any(.assets[]; .name == $n)' before.json >/dev/null; then
+              verify_asset "$f" before.json
+            else
+              upload+=("$f")
+            fi
+          done
+          if test "${#upload[@]}" -ne 0; then
+            gh release upload "$TAG" --repo "$REPO" "${upload[@]}"
+          fi
+          checked=false
+          for i in {1..8}; do
+            gh api "$api" > staged.json
+            if verify_asset "$STABLE_EXE" staged.json && verify_asset "$STABLE_EXE.sha256" staged.json; then
+              checked=true
+              break
+            fi
+            sleep 3
+          done
+          test "$checked" = true
+          test "$(envelope before.json)" = "$(envelope staged.json)"
+          test "$(body_hash staged.json)" = "$old"
+          jq -e '.prerelease == true' staged.json
+          test "$(gh api "repos/$REPO/commits/main" --jq .sha)" = "$EXPECT_COMMIT"
+          test "$(gh api "repos/$REPO/commits/$TAG" --jq .sha)" = "$EXPECT_COMMIT"
+          gh release edit "$TAG" --repo "$REPO" --title "$TITLE" --notes-file stable-notes.md --prerelease=false --latest
+          gh api "$api" > promoted.json
+          test "$(envelope before.json)" = "$(envelope promoted.json)"
+          verify_asset "$STABLE_EXE" promoted.json
+          verify_asset "$STABLE_EXE.sha256" promoted.json
+          test "$(body_hash promoted.json)" = "$EXPECT_NOTES_BODY"
+          jq -e '.prerelease == false' promoted.json
+          test "$(gh api "repos/$REPO/releases/latest" --jq .tag_name)" = "$TAG"
+          gh release view "$TAG" --repo "$REPO" --json url,isPrerelease,isDraft,assets
