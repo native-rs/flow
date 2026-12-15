@@ -335,6 +335,24 @@ use native_ui::{
 fn line() -> Div {
     div().flex().flex_wrap().gap(px(5.)).items_center()
 }
+struct CommandHint(&'static str, native_ui::gpui_kit::NativeTheme);
+
+impl gpui::Render for CommandHint {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let c = self.1.tokens.colors;
+        div()
+            .px(px(8.))
+            .py(px(4.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(gpui_rgb(c.rule))
+            .bg(gpui_rgb(c.raised))
+            .text_size(px(12.))
+            .text_color(gpui_rgb(c.ink))
+            .child(self.0)
+    }
+}
+
 const GRAPH_SAMPLES: usize = 64;
 fn active(job: &Value) -> bool {
     job["archived"] != true
@@ -842,10 +860,12 @@ impl Desktop {
                     _ => None,
                 };
                 if let Some(icon) = icon {
+                    let theme = self.theme;
                     controls = controls.child(
-                        self.theme
+                        theme
                             .icon_button(Default::default(), icon)
-                            .id(format!("{id}-{action}"))
+                            .id(action)
+                            .tooltip(move |_, cx| cx.new(|_| CommandHint(label, theme)).into())
                             .cursor_pointer()
                             .hover(move |d| d.bg(gpui_rgb(c.hover)))
                             .on_click(cx.listener(move |this, _, w, cx| {
