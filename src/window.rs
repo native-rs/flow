@@ -386,7 +386,7 @@ fn folder(path: &Value) -> String {
 }
 
 fn mb(value: &Value) -> String {
-    format!("{:.1}", value.as_u64().unwrap_or(0) as f64 / 1048576.)
+    format!("{:.1}", value.as_u64().unwrap_or(0) as f64 / 1048576.).replace('.', ",")
 }
 
 fn share(job: &Value) -> f64 {
