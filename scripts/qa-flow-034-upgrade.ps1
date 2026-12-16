@@ -17,6 +17,23 @@ public class FlowUpgradeScreen {
   [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
   public static extern uint GetFinalPathNameByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle handle,
       System.Text.StringBuilder path, uint pathSize, uint flags);
+  [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
+  private class ShellLink {}
+  [ComImport, Guid("000214F9-0000-0000-C000-000000000046"),
+    InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  private interface IShellLinkW {
+    [PreserveSig] int GetPath(System.IntPtr path, int capacity, System.IntPtr findData, uint flags);
+  }
+  public static string ReadLinkTarget(string path) {
+    var link = new ShellLink();
+    var buffer = Marshal.AllocCoTaskMem(520);
+    try {
+      ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Load(path, 0);
+      var hr = ((IShellLinkW)link).GetPath(buffer, 260, System.IntPtr.Zero, 0);
+      if (hr < 0) Marshal.ThrowExceptionForHR(hr);
+      return hr == 0 ? Marshal.PtrToStringUni(buffer) : "";
+    } finally { Marshal.FreeCoTaskMem(buffer); Marshal.ReleaseComObject(link); }
+  }
 }
 '@
 $keyboard = New-Object -ComObject WScript.Shell
@@ -140,8 +157,9 @@ function Test-AppState ($exe,$arp,$otherArp,$linkName,$menu,[string]$expected) {
   }
   $l = Join-Path ([Environment]::GetFolderPath('SendTo')) "$linkName.lnk"
   if (!(Test-Path -LiteralPath $l)) { throw "Missing SendTo link for $linkName" }
-  $link = $keyboard.CreateShortcut($l)
-  $target = [Environment]::ExpandEnvironmentVariables([string]$link.TargetPath)
+  # WScript's TargetPath uses an ANSI projection on this runner. Read the
+  # actual Unicode Shell link without asking Windows to resolve or open it.
+  $target = [Environment]::ExpandEnvironmentVariables([FlowUpgradeScreen]::ReadLinkTarget($l))
   $physical = Get-CanonicalFile $target
   if (!$physical -or $physical -ne (Get-CanonicalFile $exe)) {
     throw "Wrong SendTo identity for ${linkName}: '$target'; expected '$exe'"
