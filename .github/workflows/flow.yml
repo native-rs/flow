@@ -105,6 +105,16 @@ jobs:
           name: preview-setup
           path: dist/packages/Flow-Preview-Setup-*-x64.exe
           if-no-files-found: error
+      - name: Verify public Flow 0.3.3 to exact 0.3.4 in both channels
+        if: github.head_ref == 'qa/flow-034-upgrade'
+        shell: pwsh
+        run: ./scripts/qa-flow-034-upgrade.ps1
+      - uses: actions/upload-artifact@v5
+        if: always() && github.head_ref == 'qa/flow-034-upgrade'
+        with:
+          name: flow-034-public-upgrade
+          path: qa-flow-034-output/
+          if-no-files-found: warn
 
   preview:
     needs: [engine, desktop]
