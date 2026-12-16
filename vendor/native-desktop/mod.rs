@@ -23,6 +23,7 @@ pub struct Desktop {
     pub query: Entity<InputState>,
     pub scroll: ScrollHandle,
     pub focus: FocusHandle,
+    pub(crate) keyboard: crate::presentation::Keyboard,
     pub selected: usize,
     pub page: String,
     pub search: String,
@@ -110,6 +111,7 @@ impl Desktop {
             hwnd,
             query,
             focus,
+            keyboard: crate::presentation::Keyboard::new(cx),
             send,
             selected: 0,
             page: "main".into(),
@@ -182,18 +184,17 @@ impl Desktop {
                 ..Default::default()
             },
         );
-        self.theme
-            .button(role, Interaction::default(), label)
-            .id(id.into())
+        let label = label.into();
+        let id = id.into();
+        let element = self
+            .theme
+            .button(role, Interaction::default(), label.clone())
+            .id(id.clone())
             .flex_shrink_0()
             .whitespace_nowrap()
             .cursor_pointer()
-            .hover(move |s| s.bg(gpui_rgb(hovered.fill)))
-            .on_click(cx.listener(move |this, _, w, cx| {
-                cx.stop_propagation();
-                this.act(action.clone(), w, cx);
-                cx.notify();
-            }))
+            .hover(move |s| s.bg(gpui_rgb(hovered.fill)));
+        self.pressable(element, id, label, role, action, cx)
     }
     pub fn caption(&self, text: impl Into<SharedString>) -> Div {
         div()
@@ -289,7 +290,10 @@ impl Render for Desktop {
                 }
                 cx.notify();
             }));
-        self.draw(shell, w, cx)
+        self.keyboard.begin_frame();
+        let frame = self.draw(shell, w, cx);
+        self.keyboard.end_frame();
+        frame
     }
 }
 pub fn open(

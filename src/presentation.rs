@@ -1,18 +1,22 @@
 //! Flow's native GPUI surface. This module is also rendered verbatim by visual-tests.
 use crate::desktop::Desktop;
 use gpui::{
-    Context, Div, FontWeight, IntoElement, KeyDownEvent, Window, WindowControlArea, div,
-    prelude::*, px,
+    Context, Div, FocusHandle, FontWeight, IntoElement, KeyDownEvent, SharedString, Stateful,
+    Window, WindowControlArea, div, prelude::*, px,
 };
 use native_flow::{
     compact::size,
     progress::{fraction, record, remaining, title, trace, volume},
 };
 use native_ui::{
-    ColorScheme, Rgb,
+    Button, ColorScheme, Rgb,
     gpui_kit::{NativeTheme, gpui_rgb, gpui_rgba},
 };
 use serde_json::{Value, json};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+};
 
 const COMPACT: f32 = 228.;
 const EXPANDED: f32 = 328.;
@@ -127,6 +131,51 @@ impl gpui::Render for Hint {
             .child(self.0)
     }
 }
+// Keep one handle per visible control. A cancelled dialog temporarily hides
+// its opener, so retain that one handle until focus has been restored.
+pub(crate) struct Keyboard {
+    entries: RefCell<HashMap<SharedString, (FocusHandle, Option<usize>, bool)>>,
+    scroll_item: Cell<Option<usize>>,
+    safe: FocusHandle,
+    return_to: Option<FocusHandle>,
+}
+
+impl Keyboard {
+    pub(crate) fn new(cx: &mut Context<Desktop>) -> Self {
+        Self {
+            entries: RefCell::default(),
+            scroll_item: Cell::new(None),
+            safe: cx.focus_handle().tab_stop(true),
+            return_to: None,
+        }
+    }
+
+    pub(crate) fn begin_frame(&mut self) {
+        for entry in self.entries.get_mut().values_mut() {
+            entry.2 = false;
+        }
+    }
+
+    pub(crate) fn end_frame(&mut self) {
+        self.entries
+            .get_mut()
+            .retain(|_, (handle, _, seen)| *seen || self.return_to.as_ref() == Some(handle));
+    }
+
+    fn handle(&self, id: SharedString, cx: &mut Context<Desktop>) -> FocusHandle {
+        if id.as_ref() == "cancel-back" {
+            return self.safe.clone();
+        }
+        let mut entries = self.entries.borrow_mut();
+        let entry = entries
+            .entry(id)
+            .or_insert_with(|| (cx.focus_handle().tab_stop(true), None, false));
+        entry.1 = self.scroll_item.get();
+        entry.2 = true;
+        entry.0.clone()
+    }
+}
+
 impl Desktop {
     fn job(&self) -> Option<&Value> {
         jobs(&self.data)
@@ -190,7 +239,43 @@ impl Desktop {
             w.resize(gpui::size(px(width), px(h)))
         }
     }
-    pub(crate) fn receive(&mut self, update: Value, w: &mut Window, _: &mut Context<Self>) {
+    pub(crate) fn pressable(
+        &self,
+        element: Stateful<Div>,
+        id: SharedString,
+        label: SharedString,
+        role: Button,
+        action: Value,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let focus = self.keyboard.handle(id.clone(), cx);
+        self.theme
+            .button_accessibility(element, role, id, label, &focus)
+            .on_click(cx.listener(move |this, _, w, cx| {
+                cx.stop_propagation();
+                if action["action"] == "cancel" {
+                    this.keyboard.return_to = Some(focus.clone());
+                }
+                this.act(action.clone(), w, cx);
+                cx.notify();
+            }))
+    }
+
+    fn scroll_child<E>(&self, index: &mut usize, child: impl FnOnce() -> E) -> E {
+        self.keyboard.scroll_item.set(Some(*index));
+        let content = child();
+        self.keyboard.scroll_item.set(None);
+        *index += 1;
+        content
+    }
+
+    fn leave_cancel(&mut self, restore: bool, w: &mut Window, cx: &mut Context<Self>) {
+        self.local["cancel"] = Value::Null;
+        let previous = self.keyboard.return_to.take().filter(|_| restore);
+        w.focus(previous.as_ref().unwrap_or(&self.focus), cx);
+    }
+
+    pub(crate) fn receive(&mut self, update: Value, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(f) = update.get("flowOnly") {
             self.data["flow"] = f.clone();
             return;
@@ -200,7 +285,7 @@ impl Desktop {
         if self.local["cancel"].is_string()
             && !jobs(&update).any(|j| j["id"] == self.local["cancel"] && allowed(j, "cancel"))
         {
-            self.local["cancel"] = Value::Null;
+            self.leave_cancel(false, w, cx);
         }
         if let Some(j) = following(&update) {
             let changed = self.local["shown"] != j["id"];
@@ -233,7 +318,7 @@ impl Desktop {
         self.data = update;
         self.resize_flow(w);
     }
-    pub(crate) fn act(&mut self, a: Value, w: &mut Window, _: &mut Context<Self>) {
+    pub(crate) fn act(&mut self, a: Value, w: &mut Window, cx: &mut Context<Self>) {
         match a["ui"].as_str() {
             Some("details") => {
                 self.local["inline_queue"] = json!(false);
@@ -248,7 +333,9 @@ impl Desktop {
             Some("limit") => self.local["limit"] = json!(self.local["limit"] != true),
             Some("clear") => self.local["clear"] = json!(true),
             Some("dismiss") => {
-                self.local["cancel"] = Value::Null;
+                if self.local["cancel"].is_string() {
+                    self.leave_cancel(true, w, cx);
+                }
                 self.local["clear"] = json!(false);
                 self.local["limit"] = json!(false);
             }
@@ -258,9 +345,17 @@ impl Desktop {
                 {
                     (self.send)(update(j, "cancel"));
                 }
-                self.local["cancel"] = Value::Null;
+                self.leave_cancel(false, w, cx);
             }
-            None if a["action"] == "cancel" => self.local["cancel"] = a["id"].clone(),
+            None if a["action"] == "cancel" => {
+                if jobs(&self.data).any(|j| j["id"] == a["id"] && allowed(j, "cancel")) {
+                    self.local["cancel"] = a["id"].clone();
+                    // Opening cannot act on "Остановить" without explicitly moving focus.
+                    w.focus(&self.keyboard.safe, cx);
+                } else {
+                    self.keyboard.return_to = None;
+                }
+            }
             None => {
                 self.local["clear"] = json!(false);
                 self.local["limit"] = json!(false);
@@ -273,6 +368,28 @@ impl Desktop {
     pub(crate) fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         let key = e.keystroke.key.as_str();
         let ctrl = e.keystroke.modifiers.control;
+        let mods = e.keystroke.modifiers;
+        if key == "tab" && !mods.control && !mods.alt && !mods.platform {
+            if mods.shift {
+                w.focus_prev(cx);
+            } else {
+                w.focus_next(cx);
+            }
+            if let Some(focus) = w.focused(cx)
+                && let Some((_, Some(item), _)) = self
+                    .keyboard
+                    .entries
+                    .borrow()
+                    .values()
+                    .find(|(handle, _, _)| *handle == focus)
+            {
+                self.scroll.scroll_to_item(*item);
+            }
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
+
         if self.local["cancel"].is_string() {
             if key == "escape" {
                 self.act(json!({"ui":"dismiss"}), w, cx)
@@ -312,8 +429,9 @@ impl Desktop {
     ) -> gpui::Stateful<Div> {
         let theme = self.theme;
         let c = theme.tokens.colors;
-        div()
-            .id(id.into())
+        let id = id.into();
+        let element = div()
+            .id(id.clone())
             .size(px(34.))
             .flex_shrink_0()
             .flex()
@@ -323,13 +441,10 @@ impl Desktop {
             .cursor_pointer()
             .tooltip(move |_, cx| cx.new(|_| Hint(label, theme)).into())
             .hover(move |e| e.bg(gpui_rgb(c.hover)))
-            .child(symbol(asset, c.ink, 16.))
-            .on_click(cx.listener(move |this, _, w, cx| {
-                cx.stop_propagation();
-                this.act(action.clone(), w, cx);
-                cx.notify()
-            }))
+            .child(symbol(asset, c.ink, 16.));
+        self.pressable(element, id, label.into(), Button::Toolbar, action, cx)
     }
+
     fn chrome(&self, w: &Window) -> Div {
         let c = self.theme.tokens.colors;
         let mut bar = row()
@@ -540,13 +655,20 @@ impl Desktop {
             ));
         }
         for (action, asset, label) in [
-            ("pause", glyph!("pause"), "Пауза"),
-            ("resume", glyph!("play"), "Продолжить"),
+            ("pause", glyph!("pause"), "Приостановить передачу"),
+            ("resume", glyph!("play"), "Возобновить передачу"),
             ("cancel", glyph!("dismiss"), "Остановить передачу…"),
         ] {
             if allowed(j, action) && (action != "resume" || state(j) == "paused") {
                 buttons = buttons.child(self.icon_action(
-                    format!("{id}-{action}"),
+                    format!(
+                        "{id}-{}",
+                        if action == "cancel" {
+                            "cancel"
+                        } else {
+                            "pause-resume"
+                        }
+                    ),
                     asset,
                     label,
                     update(j, action),
@@ -603,37 +725,44 @@ impl Desktop {
                 "Показать график скорости (Ctrl+M)"
             };
             let theme = self.theme;
-            foot = foot.child(
-                row()
-                    .id("details")
-                    .tooltip(move |_, cx| cx.new(|_| Hint(hint, theme)).into())
-                    .w_auto()
-                    .h(px(28.))
-                    .gap(px(7.))
-                    .px(px(10.))
-                    .flex_shrink_0()
-                    .cursor_pointer()
-                    .rounded(px(6.))
-                    .hover(move |e| e.bg(gpui_rgb(c.selected)))
-                    .child(symbol(
-                        if inline {
-                            glyph!("chevron_up")
-                        } else {
-                            glyph!("chevron_down")
-                        },
-                        c.ink,
-                        16.,
-                    ))
-                    .child(if inline {
-                        "Свернуть очередь"
+            let details = row()
+                .id("details")
+                .tooltip(move |_, cx| cx.new(|_| Hint(hint, theme)).into())
+                .w_auto()
+                .h(px(28.))
+                .gap(px(7.))
+                .px(px(10.))
+                .flex_shrink_0()
+                .cursor_pointer()
+                .rounded(px(6.))
+                .hover(move |e| e.bg(gpui_rgb(c.selected)))
+                .child(symbol(
+                    if inline {
+                        glyph!("chevron_up")
                     } else {
-                        "Подробнее"
-                    })
-                    .on_click(cx.listener(move |this, _, w, cx| {
-                        this.act(json!({"ui":action}), w, cx);
-                        cx.notify()
-                    })),
-            );
+                        glyph!("chevron_down")
+                    },
+                    c.ink,
+                    16.,
+                ))
+                .child(if inline {
+                    "Свернуть очередь"
+                } else {
+                    "Подробнее"
+                })
+                .aria_expanded(if action == "inline_queue" {
+                    inline
+                } else {
+                    expanded
+                });
+            foot = foot.child(self.pressable(
+                details,
+                "details".into(),
+                hint.split(" (").next().unwrap_or(hint).into(),
+                Button::Toolbar,
+                json!({"ui":action}),
+                cx,
+            ));
         }
         foot.child(div().flex_1()).child(self.caption(text))
     }
@@ -924,7 +1053,7 @@ impl Desktop {
         for (action, label) in actions {
             if allowed(j, action) && !(conflict && action == "cancel") {
                 footer = footer.child(self.button(
-                    format!("choose-{action}"),
+                    format!("{}-choose-{action}", j["id"].as_str().unwrap_or_default()),
                     label,
                     action == "keep" || (state(j) == "failed" && action == "resume"),
                     update(j, action),
@@ -939,7 +1068,7 @@ impl Desktop {
             .child(body)
             .child(footer)
     }
-    fn confirmation(&self, j: &Value, cx: &mut Context<Self>) -> Div {
+    fn confirmation(&self, j: &Value, cx: &mut Context<Self>) -> Stateful<Div> {
         let c = self.theme.tokens.colors;
         let verb = if j["mode"] == "move" {
             "Остановить перенос?"
@@ -955,6 +1084,9 @@ impl Desktop {
             "Готовые объекты останутся в папке назначения. Неоконченная часть задания будет отменена.".into()
         };
         stack()
+            .id("cancel-confirmation")
+            .role(gpui::Role::AlertDialog)
+            .aria_label(verb)
             .flex_1()
             .bg(gpui_rgb(c.paper))
             .child(
@@ -984,7 +1116,7 @@ impl Desktop {
                             .text_color(gpui_rgb(c.danger)),
                     )
                     .child(self.button(
-                        "back",
+                        "cancel-back",
                         if state(j) == "running" {
                             "Продолжить"
                         } else {
@@ -1167,20 +1299,23 @@ impl Desktop {
     }
     fn pending(&self, current: &Value, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let c = self.theme.tokens.colors;
+        let mut index = 0;
         let mut panel = self
             .panel()
             .border_t_1()
             .border_color(gpui_rgb(c.rule))
             .px(px(INSET))
-            .child(self.speed_limits(cx));
+            .child(self.scroll_child(&mut index, || self.speed_limits(cx)));
         let others = || jobs(&self.data).filter(|other| other["id"] != current["id"]);
         if !others().any(active) {
-            panel = panel.child(self.caption("Нет ожидающих передач").py(px(8.)));
+            panel = panel.child(self.scroll_child(&mut index, || {
+                self.caption("Нет ожидающих передач").py(px(8.))
+            }));
         }
         for j in others().filter(|j| active(j)) {
-            panel = panel.child(self.queue_row(j, cx));
+            panel = panel.child(self.scroll_child(&mut index, || self.queue_row(j, cx)));
         }
-        panel = panel.child(
+        panel = panel.child(self.scroll_child(&mut index, || {
             row()
                 .h(px(40.))
                 .child(self.caption("История").font_weight(FontWeight::SEMIBOLD))
@@ -1191,10 +1326,10 @@ impl Desktop {
                     "Все задания и история (Ctrl+Q)",
                     json!({"ui":"queue"}),
                     cx,
-                )),
-        );
+                ))
+        }));
         for j in others().filter(|j| !active(j)) {
-            panel = panel.child(self.queue_row(j, cx));
+            panel = panel.child(self.scroll_child(&mut index, || self.queue_row(j, cx)));
         }
         panel
     }
@@ -1223,57 +1358,61 @@ impl Desktop {
                 cx,
             ));
         }
+        let mut index = 0;
         let mut content = self.panel().px(px(INSET)).py(px(12.));
         if draft(&self.data) {
-            content = content.child(self.draft_view(cx));
+            content = content.child(self.scroll_child(&mut index, || self.draft_view(cx)));
         }
-        content = content.child(self.speed_limits(cx));
+        content = content.child(self.scroll_child(&mut index, || self.speed_limits(cx)));
         if following(&self.data).is_none() {
-            content = content.child(
+            content = content.child(self.scroll_child(&mut index, || {
                 self.caption(if draft(&self.data) {
                     "Нет ожидающих передач"
                 } else {
                     "Перетащите файлы сюда или нажмите Ctrl+V"
                 })
-                .py(px(14.)),
-            );
+                .py(px(14.))
+            }));
         }
         for j in jobs(&self.data).filter(|j| active(j)) {
-            content = content.child(self.queue_row(j, cx));
+            content = content.child(self.scroll_child(&mut index, || self.queue_row(j, cx)));
         }
         if jobs(&self.data).any(|j| !active(j)) {
-            let mut heading = row()
-                .h(px(44.))
-                .mt(px(12.))
-                .border_t_1()
-                .border_color(gpui_rgb(c.rule))
-                .child(self.caption("История").font_weight(FontWeight::SEMIBOLD))
-                .child(div().flex_1());
-            if self.local["clear"] == true {
-                heading = heading
-                    .child(self.button("back", "Назад", false, json!({"ui":"dismiss"}), cx))
-                    .child(
-                        self.button(
-                            "clear",
-                            "Очистить историю",
-                            false,
-                            json!({"cmd":"clear"}),
-                            cx,
-                        )
-                        .text_color(gpui_rgb(c.danger)),
-                    );
-            } else {
-                heading = heading.child(self.button(
-                    "clear",
-                    "Очистить",
-                    false,
-                    json!({"ui":"clear"}),
-                    cx,
-                ));
-            }
+            let heading = self.scroll_child(&mut index, || {
+                let mut heading = row()
+                    .h(px(44.))
+                    .mt(px(12.))
+                    .border_t_1()
+                    .border_color(gpui_rgb(c.rule))
+                    .child(self.caption("История").font_weight(FontWeight::SEMIBOLD))
+                    .child(div().flex_1());
+                if self.local["clear"] == true {
+                    heading = heading
+                        .child(self.button("back", "Назад", false, json!({"ui":"dismiss"}), cx))
+                        .child(
+                            self.button(
+                                "clear",
+                                "Очистить историю",
+                                false,
+                                json!({"cmd":"clear"}),
+                                cx,
+                            )
+                            .text_color(gpui_rgb(c.danger)),
+                        );
+                } else {
+                    heading = heading.child(self.button(
+                        "clear",
+                        "Очистить",
+                        false,
+                        json!({"ui":"clear"}),
+                        cx,
+                    ));
+                }
+                heading
+            });
             content = content.child(heading);
             for j in jobs(&self.data).filter(|j| !active(j)) {
-                content = content.child(self.queue_row(j, cx));
+                content = content.child(self.scroll_child(&mut index, || self.queue_row(j, cx)));
             }
         }
         stack()
@@ -1283,12 +1422,7 @@ impl Desktop {
             .child(bar)
             .child(content)
     }
-    pub(crate) fn draw(
-        &mut self,
-        shell: Div,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    pub(crate) fn draw(&mut self, shell: Div, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let c = self.theme.tokens.colors;
         let mut frame = shell
             .text_size(px(13.))

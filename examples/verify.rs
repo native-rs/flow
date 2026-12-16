@@ -51,6 +51,44 @@ fn main() {
         exe,
         std::path::PathBuf::from(std::env::var_os("FLOW_TEST_EXE").unwrap())
     );
+    if let Some(report) = std::env::var_os("FLOW_TEST_CANCEL_HOLD") {
+        let hold = tempfile::tempdir().unwrap().keep();
+        let source = hold.join("Отдельная проба отмены");
+        let target = hold.join("Результат");
+        fs::create_dir(&source).unwrap();
+        fs::create_dir(&target).unwrap();
+        for n in 1..=16 {
+            fs::write(
+                source.join(format!("test-{n}.bin")),
+                vec![n; 2 * 1024 * 1024],
+            )
+            .unwrap();
+        }
+        let id = uid();
+        q.set_limit(1).unwrap();
+        let req = request(
+            "native.path",
+            Action::TransferSubmit {
+                mode: TransferMode::Copy,
+                sources: vec![source.to_string_lossy().into_owned()],
+                destination: target.to_string_lossy().into_owned(),
+                operation_id: id.clone(),
+                conflict: ConflictPolicy::Ask,
+            },
+        )
+        .unwrap();
+        assert_eq!(flow::call(&c, &req).unwrap().status, Status::Accepted);
+        fs::write(
+            report,
+            serde_json::to_vec(&serde_json::json!({
+                "id": id, "status": q.0.join("status").join(format!("{id}.json")),
+                "source": source, "target": target.join(source.file_name().unwrap())
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let src = temp.path().join("Проект 01");
     let dest = temp.path().join("Копии");
