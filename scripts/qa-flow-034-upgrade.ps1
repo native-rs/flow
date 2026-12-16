@@ -152,7 +152,7 @@ function Get-PreviewManifest ([string]$path) {
 $channels = @(
   @{
     Name='Normal'; OldAsset='Flow-Setup-0.3.3-x64.exe'
-    OldHash='7ba2386e423d87ffb7c4f827a4489baf58e3b141708491ecc19009ec3352ad2c'
+    OldHash='d2ff9a43ff670507599cbcecce42ec657f45849fa3f75e064dd41b24ffc20575'
     NewAsset='dist/Flow-Setup-0.3.4-x64.exe'
     Dir=(Join-Path $work 'обычный Flow нестандартная папка')
     OldArgs=''; NewArgs='/VERYSILENT /NORESTART'; Uninstall='unins000.exe'
@@ -183,7 +183,8 @@ try {
     }
     $previous = Join-Path $work $channel.OldAsset
     Invoke-WebRequest "$published/$($channel.OldAsset)" -OutFile $previous
-    if ((Get-FileHash -LiteralPath $previous).Hash -ne $channel.OldHash) { throw 'Public 0.3.3 SHA-256 mismatch' }
+    $oldSetupHash = (Get-FileHash -LiteralPath $previous).Hash
+    if ($oldSetupHash -ne $channel.OldHash) { throw "Public $name 0.3.3 SHA-256 mismatch; got $oldSetupHash" }
     $candidate = (Resolve-Path -LiteralPath $channel.NewAsset).Path
     $setupHash = (Get-FileHash -LiteralPath $candidate).Hash
     $wantedSetup = if ($name -eq 'Preview') { $env:FLOW_EXPECTED_PREVIEW_SHA256 } else { $env:FLOW_EXPECTED_NORMAL_SHA256 }
