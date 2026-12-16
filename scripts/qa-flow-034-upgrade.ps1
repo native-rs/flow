@@ -14,6 +14,9 @@ public class FlowUpgradeScreen {
   [StructLayout(LayoutKind.Sequential)] public struct Box { public int l,t,r,b; }
   [DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr w, out Box rect);
   [DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+  public static extern uint GetFinalPathNameByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle handle,
+      System.Text.StringBuilder path, uint pathSize, uint flags);
 }
 '@
 $keyboard = New-Object -ComObject WScript.Shell
@@ -117,6 +120,17 @@ function Save-Queue ($app,[string]$name) {
     $im.Save((Join-Path $out.FullName "$name.png"),[Drawing.Imaging.ImageFormat]::Png)
   } finally { $g.Dispose(); $im.Dispose() }
 }
+function Get-CanonicalFile ([string]$path) {
+  if (!$path -or !(Test-Path -LiteralPath $path -PathType Leaf)) { return '' }
+  $share = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+  $f = [IO.File]::Open($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,$share)
+  try {
+    $buffer=[Text.StringBuilder]::new(1024)
+    $n=[FlowUpgradeScreen]::GetFinalPathNameByHandle($f.SafeFileHandle,$buffer,$buffer.Capacity,0)
+    if (!$n -or $n -ge $buffer.Capacity) { throw 'Cannot resolve a QA file identity' }
+    $buffer.ToString()
+  } finally { $f.Dispose() }
+}
 function Test-AppState ($exe,$arp,$otherArp,$linkName,$menu,[string]$expected) {
   if ((Get-ItemPropertyValue -Path $arp -Name DisplayVersion) -ne $expected -or (Test-Path -LiteralPath $otherArp)) {
     throw "Wrong version or duplicate channel, expected $expected"
@@ -125,9 +139,15 @@ function Test-AppState ($exe,$arp,$otherArp,$linkName,$menu,[string]$expected) {
     throw "The Hub marker does not identify this installation"
   }
   $l = Join-Path ([Environment]::GetFolderPath('SendTo')) "$linkName.lnk"
-  if (!(Test-Path -LiteralPath $l) -or $keyboard.CreateShortcut($l).TargetPath -ne $exe) {
-    throw "Wrong SendTo identity for $linkName"
+  if (!(Test-Path -LiteralPath $l)) { throw "Missing SendTo link for $linkName" }
+  $link = $keyboard.CreateShortcut($l)
+  $target = [Environment]::ExpandEnvironmentVariables([string]$link.TargetPath)
+  $physical = Get-CanonicalFile $target
+  if (!$physical -or $physical -ne (Get-CanonicalFile $exe)) {
+    throw "Wrong SendTo identity for ${linkName}: '$target'; expected '$exe'"
   }
+  Write-Host "$expected ${linkName}: ARP, marker and SendTo identify the owned executable."
+
   if ((Get-ItemProperty -LiteralPath "$menu\command").'(default)' -ne ('"{0}" --paste-here "%V\."' -f $exe)) {
     throw 'Explorer context menu changed unexpectedly'
   }
