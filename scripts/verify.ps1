@@ -273,12 +273,17 @@ try {
   $hash = (Get-FileHash -LiteralPath (Join-Path $hold.source $copied.Name)).Hash
   Send-FlowKey $app '^q'
   Wait-Layout $app 546
-  Tab-To $app "$($hold.id)-cancel" 'Остановить передачу…'
+  Tab-To $app "$($hold.id)-pause-resume" 'Приостановить передачу'
+  Send-FlowKey $app ' '
+  Wait-State 'paused'
+  Expect-Focus $app "$($hold.id)-pause-resume" 'Возобновить передачу'
+  Send-FlowKey $app '{TAB}'
+  Expect-Focus $app "$($hold.id)-cancel" 'Остановить передачу…'
   Expect-Ring $app "$($hold.id)-cancel" 200
   Save-Window $app 'frames/keyboard-dark-queue'
   Send-FlowKey $app '{ENTER}'
   Wait-Layout $app 248
-  Expect-Focus $app 'cancel-back' 'Продолжить'
+  Expect-Focus $app 'cancel-back' 'Назад'
   Send-FlowKey $app '+{TAB}'
   Expect-Focus $app 'stop' 'Остановить'
   Save-Window $app 'frames/keyboard-dark-stop'
@@ -286,6 +291,7 @@ try {
   Wait-State 'cancelled'
   if ((Get-FileHash -LiteralPath $copied.FullName).Hash -ne $hash) { throw 'Cancel altered a completed file' }
   if ((Get-ChildItem -LiteralPath $hold.target -File).Count -ge 16) { throw 'The fixture completed before cancellation' }
+  if (Get-ChildItem -LiteralPath $hold.target -Force -Directory -Filter '.flow-*') { throw 'Cancel left an incomplete staging folder' }
   Remove-Item -LiteralPath (Split-Path $hold.source) -Recurse
   Write-Host 'Keyboard/UIA: light pause/Space, focused Enter resume, reverse Tab, safe default/Esc restore, graph, dark queue cancellation, completed SHA verified.'
 } finally {

@@ -57,20 +57,22 @@ fn main() {
         let target = hold.join("Результат");
         fs::create_dir(&source).unwrap();
         fs::create_dir(&target).unwrap();
-        for n in 1..=16 {
-            fs::write(
-                source.join(format!("test-{n}.bin")),
-                vec![n; 2 * 1024 * 1024],
-            )
-            .unwrap();
-        }
+        // A selected folder commits atomically after every child has copied.
+        // Select files individually to observe a completed top-level object before stopping.
+        let sources = (1..=16)
+            .map(|n| {
+                let path = source.join(format!("test-{n:02}.bin"));
+                fs::write(&path, vec![n; 2 * 1024 * 1024]).unwrap();
+                path.to_string_lossy().into_owned()
+            })
+            .collect();
         let id = uid();
         q.set_limit(1).unwrap();
         let req = request(
             "native.path",
             Action::TransferSubmit {
                 mode: TransferMode::Copy,
-                sources: vec![source.to_string_lossy().into_owned()],
+                sources,
                 destination: target.to_string_lossy().into_owned(),
                 operation_id: id.clone(),
                 conflict: ConflictPolicy::Ask,
@@ -82,7 +84,7 @@ fn main() {
             report,
             serde_json::to_vec(&serde_json::json!({
                 "id": id, "status": q.0.join("status").join(format!("{id}.json")),
-                "source": source, "target": target.join(source.file_name().unwrap())
+                "source": source, "target": target
             }))
             .unwrap(),
         )
