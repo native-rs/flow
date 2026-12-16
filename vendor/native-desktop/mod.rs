@@ -89,6 +89,14 @@ impl Desktop {
             cx.observe_window_appearance(w, |this, w, cx| {
                 this.sync_theme(w, cx);
             }),
+            // A transfer can finish while its Pause/Resume control holds focus.
+            // Keep window shortcuts and the next Tab on the surviving root.
+            cx.on_focus_lost(w, |this, w, cx| {
+                let target = w
+                    .focus_lost_restore_target(cx)
+                    .unwrap_or_else(|| this.focus.clone());
+                w.focus(&target, cx);
+            }),
         ];
         let (send, events) = start(hwnd);
         cx.spawn_in(w, async move |view, cx| {

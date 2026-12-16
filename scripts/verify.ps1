@@ -257,6 +257,13 @@ try {
   if ($LASTEXITCODE) { throw 'the resumed copy did not match the source' }
   Remove-Item Env:\FLOW_TEST_VERIFY_HOLD
   Save-Window $app 'desktop'
+  # The focused transport button no longer exists after completion. Keyboard
+  # shortcuts still have to reach the window rather than a stale focus target.
+  Wait-Layout $app 228 'completed transfer returned to compact view'
+  Send-FlowKey $app '^q'
+  Wait-Layout $app 546 'Ctrl+Q reached the window after transfer completion'
+  Send-FlowKey $app '^q'
+  Wait-Layout $app 228 'Ctrl+Q returned to the completed transfer'
 
   # Explicit destructive confirmation, only for a newly created local test job.
   '{"schema":1,"shared":{"theme":"dark","notifications":true},"shortcuts":{}}' | Set-Content -LiteralPath $core -Encoding utf8NoBOM
@@ -271,8 +278,9 @@ try {
   $copied = Get-ChildItem -LiteralPath $hold.target -File |
     Where-Object Length -eq 2097152 | Select-Object -First 1
   $hash = (Get-FileHash -LiteralPath (Join-Path $hold.source $copied.Name)).Hash
-  Send-FlowKey $app '^q'
-  Wait-Layout $app 546
+  $show = Start-Process -FilePath $env:FLOW_TEST_EXE -ArgumentList '--show-queue' -PassThru
+  if (!$show.WaitForExit(9000) -or $show.ExitCode) { throw 'cancel fixture: queue activation failed' }
+  Wait-Layout $app 546 'cancel fixture: activate queue'
   Tab-To $app "$($hold.id)-pause-resume" 'Приостановить передачу'
   Send-FlowKey $app ' '
   Wait-State 'paused'
