@@ -2,7 +2,7 @@
 
 use super::{NativeTheme, gpui_rgb};
 use crate::{Button, ICON_FONT, Icon, Interaction};
-use gpui::{Div, SharedString, div, prelude::*, px};
+use gpui::{BoxShadow, Div, FocusHandle, Role, SharedString, Stateful, div, prelude::*, px};
 
 impl NativeTheme {
     /// Button styled from tokens, including the keyboard focus ring.
@@ -24,6 +24,42 @@ impl NativeTheme {
             el = el.border_1().border_color(gpui_rgb(border));
         }
         el
+    }
+
+    /// Give an established control the shared focus ring and button semantics without
+    /// altering its resting layout. GPUI's tracked .on_click handles key-up and UIA too.
+    pub fn button_accessibility(
+        &self,
+        element: Stateful<Div>,
+        role: Button,
+        id: SharedString,
+        label: SharedString,
+        focus: &FocusHandle,
+    ) -> Stateful<Div> {
+        let color = self
+            .tokens
+            .button(
+                role,
+                Interaction {
+                    keyboard_focus: true,
+                    ..Default::default()
+                },
+            )
+            .focus
+            .unwrap_or(self.tokens.colors.focus);
+        let width = px(f32::from(self.tokens.metrics.focus_width));
+        element
+            .track_focus(focus)
+            .role(Role::Button)
+            .accessibility_id(id)
+            .aria_label(label)
+            .focus_visible(move |style| {
+                style.shadow(vec![
+                    BoxShadow::new(px(0.), px(0.), gpui_rgb(color).into())
+                        .spread_radius(width)
+                        .inset(),
+                ])
+            })
     }
 
     /// Single-colour command glyph from the Windows icon font; inherits the text colour.
