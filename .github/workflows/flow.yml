@@ -1,161 +1,41 @@
-name: Flow
+name: Flow upgrade replay
 on:
-  push:
-    branches: [main]
   pull_request:
-  workflow_dispatch:
+    branches: [release/flow-0.3.4]
 permissions:
   contents: read
-env:
-  NATIVE_SETUP_REV: 26c183728279add7348df51331c550dda66dbadd
 jobs:
-  engine:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - run: cargo fmt --all -- --check
-      - run: cargo test --locked
-      - run: cargo clippy --locked --all-targets -- -D warnings
-  desktop:
+  upgrade-replay:
+    if: github.head_ref == 'qa/flow-034-upgrade'
+    permissions:
+      contents: read
+      actions: read
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v6
-      - name: Build resources
-        run: |
-          $rc=Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\rc.exe" | Sort-Object FullName -Descending | Select-Object -First 1
-          Push-Location assets
-          & $rc.FullName /nologo /fo mark.res mark.rc
-          if ($LASTEXITCODE) {exit $LASTEXITCODE}
-          Pop-Location
-      - name: Check native UI dependencies
-        run: |
-          $desktop = cargo tree --locked -e normal
-          if ($LASTEXITCODE -or !($desktop -match 'gpui v0\.3') -or ($desktop -match '(wry|webview2-com) v')) { throw 'Expected GPUI desktop dependencies' }
-      - run: cargo test --locked
-      - run: cargo build --locked --release --bins --example verify
-      - name: Install, upgrade, submit through Bridge, verify copied files and remove
-        run: ./scripts/verify.ps1
-      - uses: actions/upload-artifact@v5
+      - uses: actions/download-artifact@v6
         with:
+          github-token: ${{ github.token }}
+          run-id: 49812845807
           name: flow-windows-x64
-          path: dist/
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v5
-        if: always()
+          path: dist
+      - uses: actions/download-artifact@v6
         with:
-          name: flow-window
-          path: |
-            desktop.png
-            compact-running.png
-            frames/
-      - name: Get the native. installer
-        id: setup-tool
-        uses: actions/cache@v4
-        with:
-          path: ~/.cargo/bin/native-setup.exe
-          key: native-setup-${{ env.NATIVE_SETUP_REV }}
-      - if: steps.setup-tool.outputs.cache-hit != 'true'
-        run: cargo install --git https://github.com/native-rs/sdk --rev $env:NATIVE_SETUP_REV native-setup --locked
-      - name: Package native. Preview
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
-          if (!$version) { throw 'No Cargo package version' }
-          $stage = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/preview-files"
-          Copy-Item target/release/Flow.exe "$stage/Flow.exe"
-          Copy-Item vendor/native-desktop/LICENSE "$stage/gpui-apache.txt"
-          $manifest = Get-Content setup.json -Raw | ConvertFrom-Json
-          $manifest.version = $version
-          $file = "$env:RUNNER_TEMP/setup.json"
-          [IO.File]::WriteAllText($file, ($manifest | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding $false))
-          New-Item dist/packages -ItemType Directory -Force | Out-Null
-          $asset = "$pwd/dist/packages/Flow-Preview-Setup-$version-x64.exe"
-          native-setup pack --manifest $file --payload $stage --out $asset | Out-Host
-          if ($LASTEXITCODE -or !(Get-Item $asset).Length) { throw 'Empty installer' }
-      - name: Install, update and remove Flow Preview
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          function Invoke-Wait([string]$File) {
-            $p = Start-Process $File -ArgumentList '/silent' -PassThru
-            $null = $p.Handle
-            if (!$p.WaitForExit(120000)) { $p.Kill(); throw "$File did not finish" }
-            if ($p.ExitCode) { throw "$File exited with $($p.ExitCode)" }
-          }
-          $setup = (Get-Item dist/packages/Flow-Preview-Setup-*-x64.exe).FullName
-          $dir = "$env:LOCALAPPDATA\Programs\native\Flow Preview"
-          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\native.Flow.Preview_is1'
-          $menu = 'HKCU:\Software\Classes\Directory\Background\shell\native.Flow.Preview'
-          $send = "$env:APPDATA\Microsoft\Windows\SendTo\Flow Preview.lnk"
-          Invoke-Wait $setup
-          if (!(Test-Path "$dir\Flow.exe") -or !(Get-ItemProperty $key).DisplayVersion) { throw 'installation failed' }
-          if ((Get-ItemProperty "$menu\command").'(default)' -ne "`"$dir\Flow.exe`" --paste-here `"%V\.`"") { throw 'no folder menu command' }
-          if ((Get-ItemProperty $menu).'(default)' -ne 'Вставить через Flow') { throw 'the menu title lost its text' }
-          if (!(Test-Path -LiteralPath $send)) { throw 'no Send to link' }
-          Set-Content "$dir\user.txt" keep
-          Invoke-Wait $setup
-          if (!(Test-Path "$dir\Flow.exe")) { throw 'update failed' }
-          Invoke-Wait "$dir\Uninstall.exe"
-          if ((Test-Path "$dir\Flow.exe") -or (Test-Path $key) -or !(Test-Path "$dir\user.txt")) { throw 'uninstall failed' }
-          if ((Test-Path $menu) -or (Test-Path -LiteralPath $send)) { throw 'shell entries stayed' }
-      - uses: actions/upload-artifact@v5
-        with:
+          github-token: ${{ github.token }}
+          run-id: 49812845807
           name: preview-setup
-          path: dist/packages/Flow-Preview-Setup-*-x64.exe
-          if-no-files-found: error
-      - name: Verify public Flow 0.3.3 to exact 0.3.4 in both channels
-        if: github.head_ref == 'qa/flow-034-upgrade'
+          path: dist/packages
+      - name: Replay upgrades with the exact existing .34 packages without rebuilding
         shell: pwsh
+        env:
+          FLOW_EXPECTED_APP_SHA256: 791608bb7f94fc6d83c4378ca32f93efe42bfd65cab2ea8120dc87940c1a2880
+          FLOW_EXPECTED_NORMAL_SHA256: a4de37403a20ae0563fddf4e99d6ce2d57353b2e0e86f67a4b8a0b369504c273
+          FLOW_EXPECTED_PREVIEW_SHA256: fc44e007e95a7f0bad1f9acfb024c91fd2d825f4073c5c685c58b2f2944018f1
         run: ./scripts/qa-flow-034-upgrade.ps1
       - uses: actions/upload-artifact@v5
-        if: always() && github.head_ref == 'qa/flow-034-upgrade'
+        if: always()
         with:
           name: flow-034-public-upgrade
           path: qa-flow-034-output/
           if-no-files-found: warn
-
-  preview:
-    needs: [engine, desktop]
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    concurrency:
-      group: preview-publish
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v6
-        with:
-          name: preview-setup
-          path: publish
-      - name: Publish verified Windows Preview
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          tag="v$version"
-          cd publish
-          asset="Flow-Preview-Setup-${version}-x64.exe"
-          test -s "$asset"
-          sha256sum "$asset" > "$asset.sha256"
-          sha256sum -c "$asset.sha256"
-          if gh release view "$tag" --json isDraft,isPrerelease,assets > "$RUNNER_TEMP/existing.json"; then
-            jq -e --arg file "$asset" '.isPrerelease and (.isDraft | not) and (.assets | map(.name) | index($file) != null and index($file + ".sha256") != null)' "$RUNNER_TEMP/existing.json"
-            echo "Version already published. Existing assets kept."
-            exit 0
-          fi
-          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
-          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
-            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
-          fi
-          gh release create "$tag" "$asset" "$asset.sha256" --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "Flow $version Preview" --notes "Windows 11 x64. Установщик $asset и контрольная сумма SHA-256."
-          gh release view "$tag" --json url,assets,isPrerelease

@@ -22,8 +22,8 @@ $out = New-Item -ItemType Directory -Force 'qa-flow-034-output'
 $null = New-Item -ItemType Directory -Force $work
 $oldTag = 'v0.3.3'
 $published = 'https://github.com/native-rs/flow/releases/download/' + $oldTag
-$builtApp = (Resolve-Path 'target/release/Flow.exe').Path
-$appHash = (Get-FileHash -LiteralPath $builtApp -Algorithm SHA256).Hash
+$appHash = $env:FLOW_EXPECTED_APP_SHA256
+if ($appHash -notmatch '^[a-fA-F0-9]{64}$') { throw 'Expected an exact app identity from the previous CI build' }
 $marker = Join-Path $env:LOCALAPPDATA 'native/components/native.flow.path'
 $rootArp = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
 $core = Join-Path $env:LOCALAPPDATA 'native/core/settings.v1.json'
@@ -32,8 +32,8 @@ $null = New-Item -ItemType Directory -Force (Split-Path $core)
 '{"schema":1,"shared":{"theme":"dark","notifications":false},"shortcuts":{}}' | Set-Content -LiteralPath $core -Encoding utf8NoBOM
 $coreHash = (Get-FileHash -LiteralPath $core).Hash
 
-function Invoke-VerifiedSetup ([string]$path,[string]$args,[string]$step) {
-  $p = Start-Process -FilePath $path -ArgumentList $args -PassThru
+function Invoke-VerifiedSetup ([string]$path,[string]$parameters,[string]$step) {
+  $p = Start-Process -FilePath $path -ArgumentList $parameters -PassThru
   if (!$p.WaitForExit(90000) -or $p.ExitCode) { throw "$step failed or timed out" }
 }
 function Wait-Until ($check,[string]$why,[int]$seconds = 14) {
@@ -61,6 +61,52 @@ function Find-FocusedButton ($app) {
         $e.Current.ControlType -eq [Windows.Automation.ControlType]::Button) { return $e }
   } catch [Windows.Automation.ElementNotAvailableException] { return $null }
 }
+function Submit-LocalFixture ($exe,[string]$name) {
+  $id = [Guid]::NewGuid().ToString()
+  $request = [Guid]::NewGuid().ToString()
+  $root = Join-Path $work "transfer-$name"
+  $source = Join-Path $root 'источник'
+  $target = Join-Path $root 'результат'
+  $null = New-Item -ItemType Directory -Force $source,$target
+  $data = New-Object byte[] (2*1024*1024)
+  $sources = @(for ($n=1; $n -le 16; $n++) {
+    $data[0] = $n
+    $path = Join-Path $source ('проба-{0:00}.bin' -f $n)
+    [IO.File]::WriteAllBytes($path,$data)
+    $path
+  })
+  $state = Join-Path $env:LOCALAPPDATA 'native/Flow'
+  $null = New-Item -ItemType Directory -Force $state
+  '1' | Set-Content -LiteralPath (Join-Path $state 'speed.json') -Encoding utf8NoBOM -NoNewline
+  # The same public local IPC envelope as the Flow/Path Bridge smoke. The only paths
+  # in it are under this run's dedicated fixture root; no calls to foreign apps.
+  $message = [ordered]@{
+    protocol=@{major=1;minor=2}
+    request_id=$request; sender='native.path'; action_version=1; action='flow.transfer.submit'
+    arguments=@{operation_id=$id; mode='copy'; sources=$sources; destination=$target; conflict='ask'}
+  } | ConvertTo-Json -Compress -Depth 7
+  $payload = [Text.Encoding]::UTF8.GetBytes($message)
+  $length = [BitConverter]::GetBytes([uint32]$payload.Length)
+  $psi = New-Object Diagnostics.ProcessStartInfo
+  $psi.FileName=$exe
+  $psi.UseShellExecute=$false
+  $psi.RedirectStandardInput=$true
+  $psi.RedirectStandardOutput=$true
+  $psi.StandardInputEncoding=[Text.UTF8Encoding]::new($false)
+  $psi.StandardOutputEncoding=[Text.UTF8Encoding]::new($false)
+  $psi.ArgumentList.Add('--native-request')
+  $child = [Diagnostics.Process]::Start($psi)
+  $child.StandardInput.BaseStream.Write($length,0,$length.Length)
+  $child.StandardInput.BaseStream.Write($payload,0,$payload.Length)
+  $child.StandardInput.Close()
+  $line = $child.StandardOutput.ReadLineAsync()
+  if (!$line.Wait(9000) -or !$line.Result) { throw 'No acknowledgement from the installed public Flow' }
+  $approved = $line.Result | ConvertFrom-Json
+  if ($approved.status -ne 'accepted' -or $approved.request_id -ne $request -or
+      $approved.result.operation_id -ne $id) { throw 'The installed old Flow declined the local QA copy' }
+  return @{id=$id;status=(Join-Path $state "status/$id.json");source=$source;target=$target;process=$child}
+}
+
 function Save-Queue ($app,[string]$name) {
   $rect = New-Object 'FlowUpgradeScreen+Box'
   if (![FlowUpgradeScreen]::GetWindowRect($app.MainWindowHandle,[ref]$rect)) { throw 'Flow HWND not available' }
@@ -140,6 +186,8 @@ try {
     if ((Get-FileHash -LiteralPath $previous).Hash -ne $channel.OldHash) { throw 'Public 0.3.3 SHA-256 mismatch' }
     $candidate = (Resolve-Path -LiteralPath $channel.NewAsset).Path
     $setupHash = (Get-FileHash -LiteralPath $candidate).Hash
+    $wantedSetup = if ($name -eq 'Preview') { $env:FLOW_EXPECTED_PREVIEW_SHA256 } else { $env:FLOW_EXPECTED_NORMAL_SHA256 }
+    if ($setupHash -ne $wantedSetup) { throw "Exact $name candidate hash did not match the previous run" }
     if ($name -eq 'Preview') {
       $p = Get-PreviewManifest $candidate
       if ($p.id -ne 'native.flow' -or $p.version -ne '0.3.4' -or
@@ -147,7 +195,7 @@ try {
       $oldArgs = $channel.OldArgs
     } else {
       $v = (Get-Item -LiteralPath $candidate).VersionInfo
-      if ($v.FileVersion -ne '0.3.4.0' -or $v.ProductVersion -ne '0.3.4') {
+      if ($v.FileVersion.Trim() -ne '0.3.4.0' -or $v.ProductVersion.Trim() -ne '0.3.4') {
         throw 'Wrong normal Setup 0.3.4 PE identity'
       }
       $oldArgs = '/VERYSILENT /NORESTART /DIR="{0}"' -f $dir
@@ -160,16 +208,10 @@ try {
     "private fixture $name" | Set-Content -LiteralPath $sentinel
     $sentinelHash = (Get-FileHash -LiteralPath $sentinel).Hash
 
-    $report = Join-Path $work "queue-$name.json"
-    $env:FLOW_TEST_EXE = $exe
-    $env:FLOW_TEST_CANCEL_HOLD = $report
-    & ./target/release/examples/verify.exe
-    if ($LASTEXITCODE) { throw 'The installed public Flow did not accept the transfer fixture' }
-    Remove-Item Env:\FLOW_TEST_CANCEL_HOLD
-    $hold = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
-    Wait-Until { (Get-FlowJob $hold.status).bytes -ge 1024*1024 } 'old Flow staged real bytes'
-    $app = Get-Process Flow | Where-Object Path -eq $exe | Select-Object -First 1
-    if (!$app -or (!$app.CloseMainWindow()) -or (!$app.WaitForExit(12000))) { throw 'Could not stop the old app cooperatively' }
+    $hold = Submit-LocalFixture $exe $name
+    $app = $hold.process
+    Wait-Until { $app.Refresh(); $app.MainWindowHandle -and (Get-FlowJob $hold.status).bytes -ge 1024*1024 } 'old Flow staged real bytes'
+    if ((!$app.CloseMainWindow()) -or (!$app.WaitForExit(12000))) { throw 'Could not stop the old app cooperatively' }
     Wait-Until { (Get-FlowJob $hold.status).state -eq 'paused' } 'old Flow saved the partial transfer'
     $base = Split-Path (Split-Path $hold.status)
     $queueData = Join-Path $base "jobs/$($hold.id).json"
@@ -183,7 +225,7 @@ try {
     Invoke-VerifiedSetup $candidate $channel.NewArgs "$name 0.3.3 to 0.3.4"
     Test-AppState $exe $arp $other $channel.Link $menu '0.3.4'
     $v = (Get-Item -LiteralPath $exe).VersionInfo
-    if (($v.FileVersion -ne '0.3.4') -or ($v.ProductVersion -ne '0.3.4') -or
+    if (($v.FileVersion.Trim() -ne '0.3.4') -or ($v.ProductVersion.Trim() -ne '0.3.4') -or
         $v.OriginalFilename -ne 'Flow.exe' -or (Get-FileHash -LiteralPath $exe).Hash -ne $appHash -or $oldAppHash -eq $appHash) {
       throw "Wrong installed 0.3.4 Flow.exe in $name"
     }
@@ -207,10 +249,17 @@ try {
     Save-Queue $app "$name-resume"
     Send-FlowKey $app '{ENTER}'
     Wait-Until { (Get-FlowJob $hold.status).state -in @('running','done') } "$name continued through the upgraded GUI"
-    $env:FLOW_TEST_VERIFY_HOLD = $report
-    & ./target/release/examples/verify.exe
-    if ($LASTEXITCODE) { throw "Resumed $name files did not match source bytes" }
-    Remove-Item Env:\FLOW_TEST_VERIFY_HOLD
+    '0' | Set-Content -LiteralPath $speed -Encoding utf8NoBOM -NoNewline
+    Wait-Until { (Get-FlowJob $hold.status).state -eq 'done' } "$name completed the preserved transfer" 45
+    $job = Get-FlowJob $hold.status
+    if ($job.skipped -ne 0 -or $job.completed -ne 16 -or $job.bytes -ne $job.total -or $job.total -ne 16*2*1024*1024) {
+      throw 'Resumed transfer did not complete as expected'
+    }
+    foreach ($f in (Get-ChildItem -LiteralPath $hold.source -File)) {
+      if ((Get-FileHash -LiteralPath $f.FullName).Hash -ne (Get-FileHash -LiteralPath (Join-Path $hold.target $f.Name)).Hash) {
+        throw "Resumed $name files did not match source bytes"
+      }
+    }
 
     if ((!$app.CloseMainWindow()) -or (!$app.WaitForExit(12000))) { throw "Could not close the upgraded $name app" }
     Invoke-VerifiedSetup (Join-Path $dir $channel.Uninstall) $channel.NewArgs "$name remove after test"
@@ -231,7 +280,7 @@ try {
       folder_preserved=$true; speed_preferences_marker_and_queue_preserved=$true
       resumed_through_gui=$true; resumed_files_equal=$true; app_removed=$true; inert_marker_left=$staleMarker
     }
-    [ordered]@{ workflow_sha=$env:GITHUB_SHA; shared_core_sha256=$coreHash; cases=$results } |
+    [ordered]@{ workflow_sha=$env:GITHUB_SHA; source_build_run=49812845807; shared_core_sha256=$coreHash; cases=$results } |
       ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $out.FullName 'result.json') -Encoding utf8NoBOM
     Write-Host "$name confirmed: public 0.3.3 to candidate 0.3.4, retained the queue/settings and finished the same copy through keyboard GUI."
   }
@@ -239,6 +288,5 @@ try {
   if ($app -and !$app.HasExited -and $app.Path -eq $exe) {
     [void]$app.CloseMainWindow(); [void]$app.WaitForExit(9000)
   }
-  Remove-Item Env:\FLOW_TEST_CANCEL_HOLD,Env:\FLOW_TEST_VERIFY_HOLD,Env:\FLOW_TEST_EXE -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath $core -ErrorAction SilentlyContinue
 }
