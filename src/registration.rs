@@ -41,7 +41,9 @@ fn remove_if_owned(marker: &Path, owner: &Path) -> io::Result<()> {
     }
     let mut actual = Vec::new();
     (&mut file).take(131_073).read_to_end(&mut actual)?;
-    let Some(owner) = owner.to_str() else { return Ok(()) };
+    let Some(owner) = owner.to_str() else {
+        return Ok(());
+    };
     if actual != owner.as_bytes() {
         return Ok(());
     }
@@ -56,7 +58,8 @@ fn remove_if_owned(marker: &Path, owner: &Path) -> io::Result<()> {
             (&info as *const FILE_DISPOSITION_INFO).cast(),
             std::mem::size_of_val(&info) as u32,
         )
-    } == 0 {
+    } == 0
+    {
         return Err(io::Error::last_os_error());
     }
     Ok(())
