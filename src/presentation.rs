@@ -275,6 +275,52 @@ impl Desktop {
         w.focus(previous.as_ref().unwrap_or(&self.focus), cx);
     }
 
+    pub(crate) fn can_restore_focus(&self, target: &FocusHandle) -> bool {
+        (self.local["cancel"].is_string() && self.keyboard.safe == *target)
+            || self
+                .keyboard
+                .entries
+                .borrow()
+                .values()
+                .any(|(handle, _, visible)| *visible && handle == target)
+    }
+
+    fn keep_transport_focus(&self, update: &Value, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(old) = self.job().filter(|j| active(j)) else {
+            return;
+        };
+        let Some(id) = old["id"].as_str() else {
+            return;
+        };
+        let next = jobs(update).find(|j| j["id"] == id && active(j));
+        let focused = w.focused(cx);
+        let lost = focused.is_none() && next.is_none()
+            || focused.as_ref().is_some_and(|focus| {
+                let active_controls = self.keyboard.entries.borrow();
+                [
+                    (
+                        "pause-resume",
+                        next.is_some_and(|j| {
+                            allowed(j, "pause") || (state(j) == "paused" && allowed(j, "resume"))
+                        }),
+                    ),
+                    ("cancel", next.is_some_and(|j| allowed(j, "cancel"))),
+                ]
+                .into_iter()
+                .any(|(suffix, survives)| {
+                    !survives
+                        && active_controls
+                            .get(&SharedString::from(format!("{id}-{suffix}")))
+                            .is_some_and(|(handle, _, _)| handle == focus)
+                })
+            });
+        if lost {
+            // Do this before the old elements leave the tree. Never activate
+            // the window or move focus from another surviving control.
+            w.focus(&self.focus, cx);
+        }
+    }
+
     pub(crate) fn receive(&mut self, update: Value, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(f) = update.get("flowOnly") {
             self.data["flow"] = f.clone();
@@ -315,6 +361,7 @@ impl Desktop {
         if self.data["draft"]["offer"] != update["draft"]["offer"] {
             self.local["policy"] = Value::Null;
         }
+        self.keep_transport_focus(&update, w, cx);
         self.data = update;
         self.resize_flow(w);
     }

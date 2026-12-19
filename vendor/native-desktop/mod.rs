@@ -92,6 +92,7 @@ impl Desktop {
             cx.on_focus_lost(w, |this, w, cx| {
                 let target = w
                     .focus_lost_restore_target(cx)
+                    .filter(|handle| this.can_restore_focus(handle))
                     .unwrap_or_else(|| this.focus.clone());
                 w.focus(&target, cx);
             }),
