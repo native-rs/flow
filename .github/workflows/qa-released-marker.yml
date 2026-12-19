@@ -1,0 +1,26 @@
+name: Flow published installers - Hub discovery lifecycle
+on:
+  push:
+    branches: [qa/flow-released-lifecycle-62]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [standard, preview]
+        last_owner: [self, other]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: ./scripts/qa-released-marker.ps1 -Family ${{ matrix.family }} -LastOwner ${{ matrix.last_owner }}
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: flow-registration-${{ matrix.family }}-${{ matrix.last_owner }}
+          path: evidence.json
+          if-no-files-found: error
