@@ -72,7 +72,7 @@ impl Desktop {
         } else {
             query.update(cx, |v, cx| v.focus(w, cx));
         }
-        let owner_window = w.window_handle();
+        let owner_window = Window::window_handle(w);
         let owner = cx.entity().downgrade();
         let subscriptions = vec![
             // Queue and graph are window commands, not commands of the
@@ -80,7 +80,7 @@ impl Desktop {
             cx.intercept_keystrokes(move |event, w, cx| {
                 let key = &event.keystroke;
                 let modifiers = key.modifiers;
-                if w.window_handle() == owner_window
+                if Window::window_handle(w) == owner_window
                     && modifiers.control
                     && !modifiers.alt
                     && !modifiers.platform
