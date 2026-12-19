@@ -216,7 +216,12 @@ impl Draft {
                     q.offer(paths, None)?;
                 }
             }
-            Command::Reset => *self = Self::default(),
+            Command::Reset => {
+                if let Some(id) = &self.offer {
+                    q.dismiss_offer(id)?;
+                }
+                *self = Self::default();
+            }
             Command::Clear => q.clear_history()?,
 
             Command::Open { id } => {
@@ -283,7 +288,11 @@ impl Draft {
                         .ok_or_else(|| io::Error::other("Выберите папку назначения"))?,
                     sender: ID.into(),
                 };
-                q.submit(uid(), spec)?;
+                if let Some(id) = &self.offer {
+                    q.submit_offer(id, spec)?;
+                } else {
+                    q.submit(uid(), spec)?;
+                }
                 *self = Self::default();
                 return Ok("Задание добавлено в очередь".into());
             }

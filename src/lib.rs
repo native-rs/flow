@@ -279,7 +279,13 @@ impl Queue {
         write_json(&self.0.join("speed.json"), &n)
     }
     pub fn clear_history(&self) -> io::Result<()> {
+        let offers = self.offer_files()?;
         for j in self.list()?.iter().filter(|j| j.terminal()) {
+            // Keep the accepted job record (our replay guard) until any stale
+            // inbox copy has been removed. Never turn history into a new draft.
+            for path in offers.iter().filter(|p| offer_id(p) == Some(j.id.as_str())) {
+                remove_offer(path)?;
+            }
             for dir in ["jobs", "status", "control"] {
                 let _ = fs::remove_file(self.path(dir, &j.id)?);
             }
@@ -376,6 +382,22 @@ pub struct Offer {
     pub destination: Option<PathBuf>,
     pub id: String,
 }
+fn offer_id(path: &Path) -> Option<&str> {
+    let (stamp, id) = path.file_stem()?.to_str()?.split_once('-')?;
+    (path.extension().is_some_and(|ext| ext == "json")
+        && !stamp.is_empty()
+        && stamp.bytes().all(|c| c.is_ascii_digit())
+        && valid_id(id))
+    .then_some(id)
+}
+
+fn remove_offer(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
 impl Queue {
     pub fn offer(&self, sources: Vec<PathBuf>, destination: Option<PathBuf>) -> io::Result<()> {
         if !(1..=4096).contains(&sources.len())
@@ -399,25 +421,70 @@ impl Queue {
             },
         )
     }
-    pub fn next_offer(&self) -> io::Result<Option<Offer>> {
-        let dir = self.0.join("inbox");
-        if !dir.try_exists()? {
-            return Ok(None);
+    fn offer_files(&self) -> io::Result<Vec<PathBuf>> {
+        let entries = match fs::read_dir(self.0.join("inbox")) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e),
+        };
+        let mut files = Vec::new();
+        for entry in entries {
+            let entry = entry?;
+            let path = entry.path();
+            if offer_id(&path).is_some() && entry.file_type()?.is_file() {
+                files.push(path);
+            }
         }
-        let mut files = fs::read_dir(dir)?
-            .filter_map(Result::ok)
-            .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|e| e == "json"))
-            .collect::<Vec<_>>();
+        Ok(files)
+    }
+
+    /// Opening a draft does not acknowledge it. Only Submit or Reset does.
+    pub fn next_offer(&self) -> io::Result<Option<Offer>> {
+        let mut files = self.offer_files()?;
         files.sort();
         for path in files {
-            let file = File::open(&path)?;
-            let offer = serde_json::from_reader::<_, Offer>(file);
-            fs::remove_file(path)?;
-            if let Ok(offer) = offer {
+            let Some(id) = offer_id(&path) else {
+                continue;
+            };
+            if self.path("jobs", id)?.try_exists()? {
+                // A previous Submit persisted the job, but the window closed
+                // before it removed the receipt, or another process locked it.
+                let _ = remove_offer(&path);
+                continue;
+            }
+            let file = match File::open(&path) {
+                Ok(file) => file,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e),
+            };
+            if let Ok(offer) = serde_json::from_reader::<_, Offer>(file)
+                && offer.id == id
+            {
                 return Ok(Some(offer));
             }
         }
         Ok(None)
+    }
+
+    pub fn dismiss_offer(&self, id: &str) -> io::Result<()> {
+        if !valid_id(id) {
+            return Err(invalid("Некорректный номер черновика"));
+        }
+        for path in self
+            .offer_files()?
+            .iter()
+            .filter(|p| offer_id(p) == Some(id))
+        {
+            remove_offer(path)?;
+        }
+        Ok(())
+    }
+
+    pub fn submit_offer(&self, id: &str, spec: Spec) -> io::Result<Job> {
+        let job = self.submit(id.to_owned(), spec)?;
+        // Once the job is durable, its ID prevents a stale offer from being
+        // shown again, even if cleanup has to wait for the next open.
+        let _ = self.dismiss_offer(id);
+        Ok(job)
     }
 }

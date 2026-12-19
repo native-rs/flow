@@ -135,8 +135,28 @@ jobs:
           path: evidence.json
           if-no-files-found: error
 
+
+  standalone-drafts:
+    needs: desktop
+    runs-on: windows-2025
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [released, candidate]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - if: matrix.build == 'candidate'
+        uses: actions/download-artifact@v6
+        with:
+          name: flow-windows-x64
+          path: candidate
+      - run: pwsh -NoLogo -NoProfile -STA -File ./scripts/qa-standalone-draft.ps1 -Build '${{ matrix.build }}'
+
   preview:
-    needs: [engine, desktop, discovery]
+    needs: [engine, desktop, discovery, standalone-drafts]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:

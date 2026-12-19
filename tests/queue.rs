@@ -341,5 +341,61 @@ fn shell_drops_are_only_drafts() {
     let offer = f.q.next_offer().unwrap().unwrap();
     assert_eq!(offer.sources, vec![f.src.clone()]);
     assert_eq!(offer.destination, Some(f.dst.clone()));
+    let reopened = Queue::open(f.q.0.clone()).unwrap();
+    assert_eq!(reopened.next_offer().unwrap().unwrap().id, offer.id);
+    assert!(reopened.list().unwrap().is_empty());
+    assert!(!f.out().exists());
+
+    // A separate offer arriving while the first draft is open remains queued.
+    reopened.offer(vec![f.src.clone()], None).unwrap();
+    reopened.dismiss_offer(&offer.id).unwrap();
+    let next = reopened.next_offer().unwrap().unwrap();
+    assert_ne!(next.id, offer.id);
+    assert!(next.destination.is_none());
+    assert!(reopened.list().unwrap().is_empty());
+    reopened.dismiss_offer(&next.id).unwrap();
+    assert!(reopened.next_offer().unwrap().is_none());
+}
+
+#[test]
+fn explorer_confirmation_is_durable_and_idempotent() {
+    let f = Fixture::new();
+    f.q.offer(vec![f.src.clone()], Some(f.dst.clone())).unwrap();
+    let offer = f.q.next_offer().unwrap().unwrap();
+    let first = f.q.submit_offer(&offer.id, f.spec()).unwrap();
+    let second = f.q.submit_offer(&offer.id, f.spec()).unwrap();
+    assert_eq!(first.id, second.id);
+    assert_eq!(f.q.list().unwrap().len(), 1);
     assert!(f.q.next_offer().unwrap().is_none());
+    f.run();
+    assert_eq!(f.q.read(&offer.id).unwrap().state, "done");
+    assert_eq!(fs::read(&f.src).unwrap(), fs::read(f.out()).unwrap());
+}
+
+#[test]
+fn interrupted_ack_does_not_restore_confirmed_draft() {
+    for clear_before_reopening in [false, true] {
+        let f = Fixture::new();
+        f.q.offer(vec![f.src.clone()], Some(f.dst.clone())).unwrap();
+        let offer = f.q.next_offer().unwrap().unwrap();
+        // Cut power after writing the job but before acknowledging its inbox entry.
+        f.q.submit(offer.id.clone(), f.spec()).unwrap();
+        f.run();
+        if clear_before_reopening {
+            f.q.clear_history().unwrap();
+        }
+        let reopened = Queue::open(f.q.0.clone()).unwrap();
+        assert!(reopened.next_offer().unwrap().is_none());
+        assert_eq!(fs::read(&f.src).unwrap(), fs::read(f.out()).unwrap());
+        assert!(
+            fs::read_dir(reopened.0.join("inbox"))
+                .unwrap()
+                .next()
+                .is_none()
+        );
+        assert_eq!(
+            reopened.list().unwrap().len(),
+            usize::from(!clear_before_reopening)
+        );
+    }
 }
