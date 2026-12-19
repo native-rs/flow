@@ -1,13 +1,14 @@
 {
   "id": "native.flow",
   "name": "Flow",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "summary": "Копирование и перенос файлов",
   "exe": "Flow.exe",
   "dir": "native\\Flow Preview",
   "arp": "native.Flow.Preview_is1",
   "display": "Flow Preview",
   "register": ["--native-register"],
+  "unregister": ["--native-unregister"],
   "obsolete": ["WebView2Loader.dll"],
   "patient": true,
   "registry": [

@@ -1,10 +1,10 @@
 [Setup]
 AppId=native.Flow
 AppName=Flow
-AppVersion=0.3.4
-VersionInfoVersion=0.3.4.0
-VersionInfoProductVersion=0.3.4.0
-VersionInfoProductTextVersion=0.3.4
+AppVersion=0.3.5
+VersionInfoVersion=0.3.5.0
+VersionInfoProductVersion=0.3.5.0
+VersionInfoProductTextVersion=0.3.5
 AppPublisher=native.
 DefaultDirName={localappdata}\Programs\native\Flow
 DefaultGroupName=native.
@@ -22,7 +22,7 @@ RestartApplications=no
 SetupIconFile=assets\mark.ico
 UninstallDisplayIcon={app}\Flow.exe
 OutputDir=dist
-OutputBaseFilename=Flow-Setup-0.3.4-x64
+OutputBaseFilename=Flow-Setup-0.3.5-x64
 Compression=lzma2
 [Languages]
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
@@ -39,3 +39,5 @@ Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\native.Flow\com
 [Run]
 Filename: "{app}\Flow.exe"; Parameters: "--native-register"; Flags: runhidden waituntilterminated
 Filename: "{app}\Flow.exe"; Description: "Открыть Flow"; Flags: nowait postinstall skipifsilent
+[UninstallRun]
+Filename: "{app}\Flow.exe"; Parameters: "--native-unregister"; Flags: runhidden waituntilterminated; RunOnceId: "native-flow-unregister"

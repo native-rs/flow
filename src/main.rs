@@ -9,9 +9,16 @@ mod desktop;
 #[cfg(windows)]
 mod presentation;
 #[cfg(windows)]
+mod registration;
+#[cfg(windows)]
 mod window;
 
 fn main() {
+    // Uninstall hooks must never open the transfer UI, including on failure.
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--native-unregister")) {
+        std::process::exit(i32::from(registration::unregister_self().is_err()));
+    }
     if let Err(e) = start() {
         eprintln!("{e}");
         #[cfg(windows)]

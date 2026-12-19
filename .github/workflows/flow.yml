@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 env:
-  NATIVE_SETUP_REV: 26c183728279add7348df51331c550dda66dbadd
+  NATIVE_SETUP_REV: e35bcb816ac96abe8dcdbe488a73974c11974236
 jobs:
   engine:
     runs-on: ubuntu-latest
@@ -106,8 +106,37 @@ jobs:
           path: dist/packages/Flow-Preview-Setup-*-x64.exe
           if-no-files-found: error
 
+  discovery:
+    needs: desktop
+    runs-on: windows-2025
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [standard, preview]
+        last_owner: [self, other]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v6
+        with:
+          name: flow-windows-x64
+          path: candidates/standard
+      - uses: actions/download-artifact@v6
+        with:
+          name: preview-setup
+          path: candidates/preview
+      - run: ./scripts/qa-discovery.ps1 -Family ${{ matrix.family }} -LastOwner ${{ matrix.last_owner }}
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: flow-discovery-${{ matrix.family }}-${{ matrix.last_owner }}
+          path: evidence.json
+          if-no-files-found: error
+
   preview:
-    needs: [engine, desktop]
+    needs: [engine, desktop, discovery]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
