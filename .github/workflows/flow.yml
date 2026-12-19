@@ -115,6 +115,10 @@ jobs:
       matrix:
         family: [standard, preview]
         last_owner: [self, other]
+        previous: ['0.3.4']
+        include:
+          - { family: standard, last_owner: self, previous: '0.3.5' }
+          - { family: preview, last_owner: self, previous: '0.3.5' }
     steps:
       - uses: actions/checkout@v6
         with:
@@ -127,16 +131,30 @@ jobs:
         with:
           name: preview-setup
           path: candidates/preview
-      - run: ./scripts/qa-discovery.ps1 -Family ${{ matrix.family }} -LastOwner ${{ matrix.last_owner }}
+      - run: ./scripts/qa-discovery.ps1 -Family ${{ matrix.family }} -LastOwner ${{ matrix.last_owner }} -Previous '${{ matrix.previous }}'
       - uses: actions/upload-artifact@v5
         if: always()
         with:
-          name: flow-discovery-${{ matrix.family }}-${{ matrix.last_owner }}
+          name: flow-discovery-${{ matrix.previous }}-${{ matrix.family }}-${{ matrix.last_owner }}
           path: evidence.json
           if-no-files-found: error
 
+  standalone-drafts:
+    needs: desktop
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v6
+        with:
+          name: flow-windows-x64
+          path: candidate
+      - run: pwsh -NoLogo -NoProfile -STA -File ./scripts/qa-standalone-draft.ps1 -Build candidate
+
   preview:
-    needs: [engine, desktop, discovery]
+    needs: [engine, desktop, discovery, standalone-drafts]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
