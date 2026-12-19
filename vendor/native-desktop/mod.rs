@@ -72,7 +72,28 @@ impl Desktop {
         } else {
             query.update(cx, |v, cx| v.focus(w, cx));
         }
+        let owner_window = w.window_handle();
+        let owner = cx.entity().downgrade();
         let subscriptions = vec![
+            // Queue and graph are window commands, not commands of the
+            // transport button that may vanish as the transfer completes.
+            cx.intercept_keystrokes(move |event, w, cx| {
+                let key = &event.keystroke;
+                let modifiers = key.modifiers;
+                if w.window_handle() == owner_window
+                    && modifiers.control
+                    && !modifiers.alt
+                    && !modifiers.platform
+                    && !modifiers.shift
+                    && matches!(key.key.as_str(), "m" | "q")
+                    && owner
+                        .update(cx, |this, cx| this.window_shortcut(&key.key, w, cx))
+                        .is_ok_and(|handled| handled)
+                {
+                    w.prevent_default();
+                    cx.stop_propagation();
+                }
+            }),
             cx.subscribe_in(&query, w, |this, q, e: &InputEvent, w, cx| {
                 if matches!(e, InputEvent::Change) {
                     this.search = q.read(cx).value().to_string();

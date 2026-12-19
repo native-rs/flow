@@ -412,6 +412,26 @@ impl Desktop {
         }
         self.resize_flow(w);
     }
+    pub(crate) fn window_shortcut(
+        &mut self,
+        key: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.local["cancel"].is_string() || draft(&self.data) {
+            return false;
+        }
+        let action = match key {
+            "q" => "queue",
+            "m" if self.local["queue"] == true => "queue",
+            "m" => "details",
+            _ => return false,
+        };
+        self.act(json!({"ui":action}), w, cx);
+        cx.notify();
+        true
+    }
+
     pub(crate) fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         let key = e.keystroke.key.as_str();
         let ctrl = e.keystroke.modifiers.control;
@@ -445,14 +465,6 @@ impl Desktop {
         }
         match key {
             "v" if ctrl => self.act(json!({"cmd":"paste"}), w, cx),
-            "m" if ctrl && !draft(&self.data) => {
-                if self.local["queue"] == true {
-                    self.act(json!({"ui":"queue"}), w, cx)
-                } else {
-                    self.act(json!({"ui":"details"}), w, cx)
-                }
-            }
-            "q" if ctrl && !draft(&self.data) => self.act(json!({"ui":"queue"}), w, cx),
             "escape" if self.local["clear"] == true || self.local["limit"] == true => {
                 self.act(json!({"ui":"dismiss"}), w, cx)
             }
