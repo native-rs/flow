@@ -1,0 +1,71 @@
+[CmdletBinding()]
+param([ValidateSet('standard','preview')][string]$Family,[ValidateSet('self','other')][string]$LastOwner)
+$ErrorActionPreference='Stop'
+if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_ACTIONS -ne 'true') { throw 'Isolated CI runner required' }
+$base=Join-Path $env:LOCALAPPDATA 'Programs\native'
+$discovery=Join-Path $env:LOCALAPPDATA 'native\components'
+$marker=Join-Path $discovery 'native.flow.path'
+$off=Join-Path $discovery 'native.flow.off'
+$archive=Join-Path $env:LOCALAPPDATA 'native\Flow'
+$reg='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
+$aa=@{
+  standard=@{asset='Flow-Setup-0.3.4-x64.exe'; digest='f79359bbaf0e068030aa430b22eaea0cf95e65a9e5378947fcd5357ed3b723ef'; exe="$base\Flow\Flow.exe"; uninstall="$base\Flow\unins000.exe"; key="$reg\native.Flow_is1"; args='/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' };
+  preview=@{asset='Flow-Preview-Setup-0.3.4-x64.exe'; digest='753e1a5647816f627027c23934a962af089ffa680cda8e4d77c62fbc0d80878b'; exe="$base\Flow Preview\Flow.exe"; uninstall="$base\Flow Preview\Uninstall.exe"; key="$reg\native.Flow.Preview_is1"; args='/silent' }
+}
+function Start-Checked($exe,$a) {
+ $p=Start-Process -FilePath $exe -ArgumentList $a -PassThru
+ try { $null=$p.Handle; if (!$p.WaitForExit(90000)) { $p.Kill(); throw 'Setup timeout' }; if ($p.ExitCode -ne 0) { throw "Setup exited $($p.ExitCode)" } } finally { $p.Dispose() }
+}
+function Install($k) {
+ $i=$aa[$k]
+ $file=Join-Path $env:RUNNER_TEMP $i.asset
+ Invoke-WebRequest "https://github.com/native-rs/flow/releases/download/v0.3.4/$($i.asset)" -OutFile $file
+ if ((Get-FileHash $file).Hash -ne $i.digest) { throw 'Wrong published bytes' }
+ Start-Checked $file $i.args
+ if (!(Test-Path -LiteralPath $i.exe) -or !(Test-Path -LiteralPath $i.uninstall) -or !(Test-Path -LiteralPath $i.key) -or [IO.File]::ReadAllText($marker) -ine $i.exe) { throw "$k did not install/register in its expected location" }
+}
+$other=if ($Family -eq 'standard') {'preview'} else {'standard'}
+$i=$aa[$Family]
+if ((Test-Path $discovery) -or (Test-Path $base) -or (Test-Path $archive)) { throw 'Expected a fresh profile' }
+Install $Family
+$release=(Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
+$artifact=if ($Family -eq 'standard') { "Flow-Setup-$release-x64.exe" } else { "Flow-Preview-Setup-$release-x64.exe" }
+$candidate=(Get-Item -LiteralPath "candidates/$Family/$artifact").FullName
+$candidateHash=(Get-FileHash $candidate).Hash
+# Verify the delivered SDK installer against the real older package, including rollback.
+if ($Family -eq 'preview' -and $LastOwner -eq 'self') {
+ function Snapshot {
+  $root=Split-Path $i.exe
+  $snap=[ordered]@{}
+  foreach ($existing in (Get-ChildItem -LiteralPath $root -Recurse -File -Force | Sort-Object FullName)) {
+    $snap["file:$($existing.FullName.Substring($root.Length))"]=(Get-FileHash -LiteralPath $existing.FullName).Hash
+  }
+  $arp=Get-Item -LiteralPath $i.key
+  foreach ($n in ($arp.GetValueNames() | Sort-Object)) { $snap["arp:$n"]=@($arp.GetValueKind($n).ToString(),$arp.GetValue($n)) }
+  $snap.marker=(Get-FileHash $marker).Hash
+  $snap | ConvertTo-Json -Compress -Depth 6
+ }
+ $beforeLock=Snapshot
+ $lock=[IO.File]::Open($i.uninstall,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+ try {
+   $p=Start-Process $candidate -ArgumentList $i.args -PassThru
+   try { $null=$p.Handle; if (!$p.WaitForExit(90000)) { $p.Kill(); throw 'Locked upgrade timed out' }; $exit=$p.ExitCode } finally { $p.Dispose() }
+ } finally { $lock.Dispose() }
+ if ($exit -eq 0 -or $beforeLock -cne (Snapshot)) { throw 'A locked installer must fail without changing file hashes, marker or ARP values' }
+ Write-Host "Locked older Uninstall.exe: rejected, ARP + installed files unchanged; retrying same $candidateHash"
+}
+Start-Checked $candidate $i.args
+if (!(Test-Path -LiteralPath $i.exe) -or (Get-Item $i.exe).VersionInfo.ProductVersion -ne $release -or [IO.File]::ReadAllText($marker) -ine $i.exe -or (Get-ItemProperty $i.key).DisplayVersion -ne $release) { throw 'Upgrade failed' }
+if ($LastOwner -eq 'other') { Install $other }
+[IO.File]::WriteAllText($off,'')
+New-Item $archive -ItemType Directory -Force | Out-Null
+$sentinel=Join-Path $archive 'user-history-fixture.txt'
+[IO.File]::WriteAllText($sentinel,'preserve user history')
+$before=[IO.File]::ReadAllText($marker)
+Start-Checked $i.uninstall $i.args
+if ((Test-Path $i.key) -or (Test-Path $i.exe) -or !(Test-Path $off) -or [IO.File]::ReadAllText($sentinel) -cne 'preserve user history') { throw 'Removal affected program identity, opt-out or fixture unexpectedly' }
+$after=if (Test-Path $marker) {[IO.File]::ReadAllText($marker)} else {$null}
+$ok=if ($LastOwner -eq 'other') { $before -ieq $aa[$other].exe -and $after -ceq $before -and (Test-Path $aa[$other].exe) } else { $null -eq $after }
+$report=[ordered]@{family=$Family; owner=$LastOwner; historicalSetup=$i.digest; candidateSetup=$candidateHash; ref=$env:GITHUB_SHA; before=$before; after=$after; targetStillExists=($null -ne $after -and (Test-Path -LiteralPath $after)); markerCorrect=$ok; preservedOptOut=$true; preservedUserFixture=$true}
+$report | ConvertTo-Json | Tee-Object evidence.json
+if (!$ok) { throw 'Discovery record no longer matches a live installation' }
