@@ -5,8 +5,8 @@ pub mod input;
 use gpui::{prelude::*, *};
 use input::{InputEvent, InputState};
 use native_ui::{
-    Button, ColorScheme, Icon, Interaction,
-    gpui_kit::{NativeTheme, gpui_rgb},
+    ButtonKind, Interaction, Material, Profile,
+    gpui_kit::{NativeTheme, dip, gpui_rgb},
 };
 #[cfg(windows)]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -33,19 +33,19 @@ pub struct Desktop {
     _subscriptions: Vec<Subscription>,
 }
 fn palette(theme: &str, w: &Window) -> NativeTheme {
-    let dark = match theme {
-        "dark" => true,
-        "light" => false,
-        _ => matches!(
-            w.appearance(),
-            WindowAppearance::Dark | WindowAppearance::VibrantDark
-        ),
-    };
-    NativeTheme::new(if dark {
-        ColorScheme::Dark
-    } else {
-        ColorScheme::Light
-    })
+    let system_dark = matches!(
+        w.appearance(),
+        WindowAppearance::Dark | WindowAppearance::VibrantDark
+    );
+    NativeTheme::resolve(
+        Profile {
+            mode: theme.parse().unwrap_or_default(),
+            // The compact transfer and queue shipped as opaque surfaces.
+            material: Material::Solid,
+            ..Profile::default()
+        },
+        system_dark,
+    )
 }
 impl Desktop {
     pub(crate) fn new(
@@ -156,22 +156,6 @@ impl Desktop {
         self.selected = (self.selected as isize + step).rem_euclid(len as isize) as usize;
         self.scroll.scroll_to_item(self.selected);
     }
-    pub fn filter(&self) -> Div {
-        let c = self.theme.tokens.colors;
-        div()
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .h(px(32.))
-            .items_center()
-            .pl(px(10.))
-            .rounded(px(6.))
-            .bg(gpui_rgb(c.paper))
-            .border_1()
-            .border_color(gpui_rgb(c.edge))
-            .child(self.theme.icon(Icon::Search))
-            .child(self.query.clone())
-    }
     pub fn button(
         &self,
         id: impl Into<SharedString>,
@@ -181,9 +165,9 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let role = if primary {
-            Button::Primary
+            ButtonKind::Primary
         } else {
-            Button::Quiet
+            ButtonKind::Quiet
         };
         let hovered = self.theme.tokens.button(
             role,
@@ -194,9 +178,23 @@ impl Desktop {
         );
         let label = label.into();
         let id = id.into();
-        let element = self
-            .theme
-            .button(role, Interaction::default(), label.clone())
+        let theme = self.theme.tokens;
+        let style = theme.button(role, Interaction::default());
+        let element = div()
+            .h(dip(theme.metrics.button_height))
+            // Retain the proven compact Flow fit, which uses gap_md rather
+            // than the general-purpose SDK Button's wider gap_lg.
+            .px(dip(theme.metrics.gap_md))
+            .rounded(dip(theme.metrics.control_radius))
+            .bg(gpui_rgb(style.fill))
+            .text_color(gpui_rgb(style.text))
+            .when_some(style.border, |el, border| {
+                el.border_1().border_color(gpui_rgb(border))
+            })
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(label.clone())
             .id(id.clone())
             .flex_shrink_0()
             .whitespace_nowrap()
@@ -277,10 +275,15 @@ impl Desktop {
 }
 impl Render for Desktop {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let shell = self
-            .theme
-            .window_surface()
-            .bg(gpui_rgb(self.theme.tokens.colors.canvas))
+        let t = self.theme.tokens;
+        let shell = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(gpui_rgb(t.colors.canvas))
+            .text_color(gpui_rgb(t.colors.ink))
+            .font_family(t.typography.family)
+            .text_size(dip(t.typography.body_size))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
                 if e.keystroke.modifiers.control

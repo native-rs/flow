@@ -9,7 +9,7 @@ gpui = { version = "=0.3.0", features = ["test-support"] }
 gpui_platform = { version = "=0.3.0", features = ["test-support"] }
 gpui_renderer_wgpu = { version = "=0.3.0", features = ["test-support"] }
 native-flow = { path = ".." }
-native-ui = { path = "../vendor/native-ui", features = ["gpui"] }
+native-ui = {git="https://github.com/native-rs/sdk",rev="b98e608cc06ad92c888ac6b5061210b1394c4b61",features=["gpui"]}
 raw-window-handle = "0.6"
 serde_json = "1"
 unicode-segmentation = "1"

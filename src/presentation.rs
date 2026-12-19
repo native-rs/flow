@@ -9,7 +9,7 @@ use native_flow::{
     progress::{fraction, record, remaining, title, trace, volume},
 };
 use native_ui::{
-    Button, ColorScheme, Rgb,
+    ButtonKind, ColorScheme, Rgb,
     gpui_kit::{NativeTheme, gpui_rgb, gpui_rgba},
 };
 use serde_json::{Value, json};
@@ -244,7 +244,7 @@ impl Desktop {
         element: Stateful<Div>,
         id: SharedString,
         label: SharedString,
-        role: Button,
+        role: ButtonKind,
         action: Value,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -442,7 +442,7 @@ impl Desktop {
             .tooltip(move |_, cx| cx.new(|_| Hint(label, theme)).into())
             .hover(move |e| e.bg(gpui_rgb(c.hover)))
             .child(symbol(asset, c.ink, 16.));
-        self.pressable(element, id, label.into(), Button::Toolbar, action, cx)
+        self.pressable(element, id, label.into(), ButtonKind::Toolbar, action, cx)
     }
 
     fn chrome(&self, w: &Window) -> Div {
@@ -759,7 +759,7 @@ impl Desktop {
                 details,
                 "details".into(),
                 hint.split(" (").next().unwrap_or(hint).into(),
-                Button::Toolbar,
+                ButtonKind::Toolbar,
                 json!({"ui":action}),
                 cx,
             ));
