@@ -119,6 +119,8 @@ jobs:
         include:
           - { family: standard, last_owner: self, previous: '0.3.5' }
           - { family: preview, last_owner: self, previous: '0.3.5' }
+          - { family: standard, last_owner: self, previous: '0.3.6' }
+          - { family: preview, last_owner: self, previous: '0.3.6' }
     steps:
       - uses: actions/checkout@v6
         with:

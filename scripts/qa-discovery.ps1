@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([ValidateSet('standard','preview')][string]$Family,[ValidateSet('self','other')][string]$LastOwner,[ValidateSet('0.3.4','0.3.5')][string]$Previous)
+param([ValidateSet('standard','preview')][string]$Family,[ValidateSet('self','other')][string]$LastOwner,[ValidateSet('0.3.4','0.3.5','0.3.6')][string]$Previous)
 $ErrorActionPreference='Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_ACTIONS -ne 'true') { throw 'Isolated CI runner required' }
 $base=Join-Path $env:LOCALAPPDATA 'Programs\native'
@@ -11,6 +11,7 @@ $reg='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
 $publishedDigests=@{
   '0.3.4'=@{standard='f79359bbaf0e068030aa430b22eaea0cf95e65a9e5378947fcd5357ed3b723ef'; preview='753e1a5647816f627027c23934a962af089ffa680cda8e4d77c62fbc0d80878b'}
   '0.3.5'=@{standard='9f7ed6cb7732208442e45754f13cd592ad52acf5207b560c4e1167a52ed84623'; preview='26a117b3eeb58a3dd127cf6a71c604ddec3807d03cd4b787c139745ce37abe5f'}
+  '0.3.6'=@{standard='3044339d26e78a452ce14ec675bebaa6a3f790c71bd4473d667b39232ae05adc'; preview='134ba8ab8eea33ee4747049969de4ecf56e5050aeed5ca406da7802f56a37bfa'}
 }
 $aa=@{
   standard=@{asset="Flow-Setup-${Previous}-x64.exe"; digest=$publishedDigests[$Previous].standard; exe="$base\Flow\Flow.exe"; uninstall="$base\Flow\unins000.exe"; key="$reg\native.Flow_is1"; args='/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' };

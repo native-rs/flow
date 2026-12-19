@@ -9,7 +9,7 @@ use native_flow::{
     progress::{fraction, record, remaining, title, trace, volume},
 };
 use native_ui::{
-    Button, ColorScheme, Rgb,
+    ButtonKind, ColorScheme, Rgb,
     gpui_kit::{NativeTheme, gpui_rgb, gpui_rgba},
 };
 use serde_json::{Value, json};
@@ -244,7 +244,7 @@ impl Desktop {
         element: Stateful<Div>,
         id: SharedString,
         label: SharedString,
-        role: Button,
+        role: ButtonKind,
         action: Value,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -273,6 +273,52 @@ impl Desktop {
         self.local["cancel"] = Value::Null;
         let previous = self.keyboard.return_to.take().filter(|_| restore);
         w.focus(previous.as_ref().unwrap_or(&self.focus), cx);
+    }
+
+    pub(crate) fn can_restore_focus(&self, target: &FocusHandle) -> bool {
+        (self.local["cancel"].is_string() && self.keyboard.safe == *target)
+            || self
+                .keyboard
+                .entries
+                .borrow()
+                .values()
+                .any(|(handle, _, visible)| *visible && handle == target)
+    }
+
+    fn keep_transport_focus(&self, update: &Value, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(old) = self.job().filter(|j| active(j)) else {
+            return;
+        };
+        let Some(id) = old["id"].as_str() else {
+            return;
+        };
+        let next = jobs(update).find(|j| j["id"] == id && active(j));
+        let focused = w.focused(cx);
+        let lost = focused.is_none() && next.is_none()
+            || focused.as_ref().is_some_and(|focus| {
+                let active_controls = self.keyboard.entries.borrow();
+                [
+                    (
+                        "pause-resume",
+                        next.is_some_and(|j| {
+                            allowed(j, "pause") || (state(j) == "paused" && allowed(j, "resume"))
+                        }),
+                    ),
+                    ("cancel", next.is_some_and(|j| allowed(j, "cancel"))),
+                ]
+                .into_iter()
+                .any(|(suffix, survives)| {
+                    !survives
+                        && active_controls
+                            .get(&SharedString::from(format!("{id}-{suffix}")))
+                            .is_some_and(|(handle, _, _)| handle == focus)
+                })
+            });
+        if lost {
+            // Do this before the old elements leave the tree. Never activate
+            // the window or move focus from another surviving control.
+            w.focus(&self.focus, cx);
+        }
     }
 
     pub(crate) fn receive(&mut self, update: Value, w: &mut Window, cx: &mut Context<Self>) {
@@ -315,6 +361,7 @@ impl Desktop {
         if self.data["draft"]["offer"] != update["draft"]["offer"] {
             self.local["policy"] = Value::Null;
         }
+        self.keep_transport_focus(&update, w, cx);
         self.data = update;
         self.resize_flow(w);
     }
@@ -365,6 +412,26 @@ impl Desktop {
         }
         self.resize_flow(w);
     }
+    pub(crate) fn window_shortcut(
+        &mut self,
+        key: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.local["cancel"].is_string() || draft(&self.data) {
+            return false;
+        }
+        let action = match key {
+            "q" => "queue",
+            "m" if self.local["queue"] == true => "queue",
+            "m" => "details",
+            _ => return false,
+        };
+        self.act(json!({"ui":action}), w, cx);
+        cx.notify();
+        true
+    }
+
     pub(crate) fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         let key = e.keystroke.key.as_str();
         let ctrl = e.keystroke.modifiers.control;
@@ -398,14 +465,6 @@ impl Desktop {
         }
         match key {
             "v" if ctrl => self.act(json!({"cmd":"paste"}), w, cx),
-            "m" if ctrl && !draft(&self.data) => {
-                if self.local["queue"] == true {
-                    self.act(json!({"ui":"queue"}), w, cx)
-                } else {
-                    self.act(json!({"ui":"details"}), w, cx)
-                }
-            }
-            "q" if ctrl && !draft(&self.data) => self.act(json!({"ui":"queue"}), w, cx),
             "escape" if self.local["clear"] == true || self.local["limit"] == true => {
                 self.act(json!({"ui":"dismiss"}), w, cx)
             }
@@ -442,7 +501,7 @@ impl Desktop {
             .tooltip(move |_, cx| cx.new(|_| Hint(label, theme)).into())
             .hover(move |e| e.bg(gpui_rgb(c.hover)))
             .child(symbol(asset, c.ink, 16.));
-        self.pressable(element, id, label.into(), Button::Toolbar, action, cx)
+        self.pressable(element, id, label.into(), ButtonKind::Toolbar, action, cx)
     }
 
     fn chrome(&self, w: &Window) -> Div {
@@ -759,7 +818,7 @@ impl Desktop {
                 details,
                 "details".into(),
                 hint.split(" (").next().unwrap_or(hint).into(),
-                Button::Toolbar,
+                ButtonKind::Toolbar,
                 json!({"ui":action}),
                 cx,
             ));
