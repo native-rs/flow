@@ -1,12 +1,10 @@
 //! GPUI host shared by native. desktop clients. Workers publish state over Rust channels.
 //! No network, disk IO, process launching or timers in render().
 #![allow(dead_code)]
-pub mod input;
 use gpui::{prelude::*, *};
-use input::{InputEvent, InputState};
 use native_ui::{
     ButtonKind, Interaction, Material, Profile,
-    gpui_kit::{NativeTheme, dip, gpui_rgb},
+    gpui_kit::{InputEvent, InputState, NativeTheme, dip, gpui_rgb, init},
 };
 #[cfg(windows)]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -317,7 +315,15 @@ pub fn open(
     start: Start,
 ) {
     gpui_platform::application().run(move |cx| {
-        input::bind_keys(cx);
+        // Use the SDK input and bind its actions once. Linking a private
+        // text_input alongside SDK native-ui registers GPUI actions twice.
+        init(
+            Profile {
+                material: Material::Solid,
+                ..Profile::default()
+            },
+            cx,
+        );
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
