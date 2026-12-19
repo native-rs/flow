@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([ValidateSet('standard','preview')][string]$Family,[ValidateSet('self','other')][string]$LastOwner)
+param([ValidateSet('standard','preview')][string]$Family,[ValidateSet('self','other')][string]$LastOwner,[ValidateSet('0.3.4','0.3.5')][string]$Previous)
 $ErrorActionPreference='Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_ACTIONS -ne 'true') { throw 'Isolated CI runner required' }
 $base=Join-Path $env:LOCALAPPDATA 'Programs\native'
@@ -8,9 +8,13 @@ $marker=Join-Path $discovery 'native.flow.path'
 $off=Join-Path $discovery 'native.flow.off'
 $archive=Join-Path $env:LOCALAPPDATA 'native\Flow'
 $reg='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
+$publishedDigests=@{
+  '0.3.4'=@{standard='f79359bbaf0e068030aa430b22eaea0cf95e65a9e5378947fcd5357ed3b723ef'; preview='753e1a5647816f627027c23934a962af089ffa680cda8e4d77c62fbc0d80878b'}
+  '0.3.5'=@{standard='9f7ed6cb7732208442e45754f13cd592ad52acf5207b560c4e1167a52ed84623'; preview='26a117b3eeb58a3dd127cf6a71c604ddec3807d03cd4b787c139745ce37abe5f'}
+}
 $aa=@{
-  standard=@{asset='Flow-Setup-0.3.4-x64.exe'; digest='f79359bbaf0e068030aa430b22eaea0cf95e65a9e5378947fcd5357ed3b723ef'; exe="$base\Flow\Flow.exe"; uninstall="$base\Flow\unins000.exe"; key="$reg\native.Flow_is1"; args='/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' };
-  preview=@{asset='Flow-Preview-Setup-0.3.4-x64.exe'; digest='753e1a5647816f627027c23934a962af089ffa680cda8e4d77c62fbc0d80878b'; exe="$base\Flow Preview\Flow.exe"; uninstall="$base\Flow Preview\Uninstall.exe"; key="$reg\native.Flow.Preview_is1"; args='/silent' }
+  standard=@{asset="Flow-Setup-${Previous}-x64.exe"; digest=$publishedDigests[$Previous].standard; exe="$base\Flow\Flow.exe"; uninstall="$base\Flow\unins000.exe"; key="$reg\native.Flow_is1"; args='/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' };
+  preview=@{asset="Flow-Preview-Setup-${Previous}-x64.exe"; digest=$publishedDigests[$Previous].preview; exe="$base\Flow Preview\Flow.exe"; uninstall="$base\Flow Preview\Uninstall.exe"; key="$reg\native.Flow.Preview_is1"; args='/silent' }
 }
 function Start-Checked($exe,$a) {
  $p=Start-Process -FilePath $exe -ArgumentList $a -PassThru
@@ -19,10 +23,10 @@ function Start-Checked($exe,$a) {
 function Install($k) {
  $i=$aa[$k]
  $file=Join-Path $env:RUNNER_TEMP $i.asset
- Invoke-WebRequest "https://github.com/native-rs/flow/releases/download/v0.3.4/$($i.asset)" -OutFile $file
+ Invoke-WebRequest "https://github.com/native-rs/flow/releases/download/v${Previous}/$($i.asset)" -OutFile $file
  if ((Get-FileHash $file).Hash -ne $i.digest) { throw 'Wrong published bytes' }
  Start-Checked $file $i.args
- if (!(Test-Path -LiteralPath $i.exe) -or !(Test-Path -LiteralPath $i.uninstall) -or !(Test-Path -LiteralPath $i.key) -or [IO.File]::ReadAllText($marker) -ine $i.exe) { throw "$k did not install/register in its expected location" }
+ if (!(Test-Path -LiteralPath $i.exe) -or !(Test-Path -LiteralPath $i.uninstall) -or !(Test-Path -LiteralPath $i.key) -or (Get-ItemProperty $i.key).DisplayVersion -ne $Previous -or [IO.File]::ReadAllText($marker) -ine $i.exe) { throw "$k did not install/register in its expected location" }
 }
 $other=if ($Family -eq 'standard') {'preview'} else {'standard'}
 $i=$aa[$Family]
@@ -66,6 +70,6 @@ Start-Checked $i.uninstall $i.args
 if ((Test-Path $i.key) -or (Test-Path $i.exe) -or !(Test-Path $off) -or [IO.File]::ReadAllText($sentinel) -cne 'preserve user history') { throw 'Removal affected program identity, opt-out or fixture unexpectedly' }
 $after=if (Test-Path $marker) {[IO.File]::ReadAllText($marker)} else {$null}
 $ok=if ($LastOwner -eq 'other') { $before -ieq $aa[$other].exe -and $after -ceq $before -and (Test-Path $aa[$other].exe) } else { $null -eq $after }
-$report=[ordered]@{family=$Family; owner=$LastOwner; historicalSetup=$i.digest; candidateSetup=$candidateHash; ref=$env:GITHUB_SHA; before=$before; after=$after; targetStillExists=($null -ne $after -and (Test-Path -LiteralPath $after)); markerCorrect=$ok; preservedOptOut=$true; preservedUserFixture=$true}
+$report=[ordered]@{family=$Family; owner=$LastOwner; previous=$Previous; historicalSetup=$i.digest; candidateSetup=$candidateHash; ref=$env:GITHUB_SHA; before=$before; after=$after; targetStillExists=($null -ne $after -and (Test-Path -LiteralPath $after)); markerCorrect=$ok; preservedOptOut=$true; preservedUserFixture=$true}
 $report | ConvertTo-Json | Tee-Object evidence.json
 if (!$ok) { throw 'Discovery record no longer matches a live installation' }
