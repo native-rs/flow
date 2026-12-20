@@ -1586,11 +1586,7 @@ impl Desktop {
         let c = self.theme.tokens.colors;
         let mut frame = shell
             .text_size(px(13.))
-            .font_family(if cfg!(windows) {
-                "Segoe UI Variable"
-            } else {
-                "Inter"
-            })
+            .font_family(self.theme.tokens.typography.family)
             .line_height(px(18.))
             .child(self.chrome())
             .on_drop(cx.listener(|this, files: &gpui::ExternalPaths, _, cx| {

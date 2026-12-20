@@ -18,7 +18,7 @@ tempfile = "3"
 [target.'cfg(windows)'.dependencies]
 native-bridge = {git="https://github.com/native-rs/bridge",rev="a3b51fff15a205f4c16efbad63357c4352b0196f"}
 rfd = {version="0.15",default-features=false}
-native-ui = {git="https://github.com/native-rs/sdk",rev="0ba94c5078e3131b650c033aa9d762d8e1e13471",features=["gpui"]}
+native-ui = {git="https://github.com/native-rs/sdk",rev="a8fdbf43fd90306c808fd80a883fa5bf70633e84",features=["gpui"]}
 gpui = "=0.3.0"
 gpui_platform = "=0.3.0"
 async-channel = "2"
