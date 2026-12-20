@@ -21,18 +21,18 @@ fn main() {
     );
     for theme in ["light", "dark"] {
         for (case, height) in [
-            ("compact", 228.),
-            ("details", 328.),
-            ("paused", 328.),
+            ("compact", 231.),
+            ("details", 394.),
+            ("paused", 394.),
             ("conflict", 348.),
             ("error", 248.),
             ("merge", 348.),
-            ("queue", 540.),
+            ("queue", 606.),
             ("manager", 546.),
             ("cold-manager", 546.),
             ("cancel", 248.),
-            ("done", 228.),
-            ("long", 328.),
+            ("done", 231.),
+            ("long", 394.),
             ("confirm", 248.),
         ] {
             let width = if matches!(case, "cancel" | "conflict" | "error" | "merge" | "confirm") {
@@ -61,8 +61,8 @@ fn main() {
                 .unwrap();
             // Exercise the real primary click targets after capturing their resting state.
             let expected = match case {
-                "compact" => Some((71., 206., "details")),
-                "details" => Some((71., 306., "inline_queue")),
+                "compact" => Some((71., 209., "details")),
+                "details" => Some((490., 372., "inline_queue")),
                 "paused" => Some((511., 78., "cancel")),
                 _ => None,
             };
@@ -201,6 +201,7 @@ fn fixture(
         cx,
     );
     v.sync_theme(w, cx);
+    v.local["elapsed"] = json!(88_000);
     if case == "cold-manager" {
         assert!(
             v.local["queue"] == true,

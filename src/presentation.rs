@@ -5,7 +5,7 @@ use gpui::{
     Window, WindowControlArea, div, prelude::*, px,
 };
 use native_flow::{
-    compact::size,
+    compact::{plural, size, time_left},
     progress::{fraction, record, remaining, title, trace, volume},
 };
 use native_ui::{
@@ -18,8 +18,9 @@ use std::{
     collections::HashMap,
 };
 
-const COMPACT: f32 = 228.;
-const EXPANDED: f32 = 328.;
+const COMPACT: f32 = 231.;
+// The chart replaces the bar, and the remaining amounts move under it.
+const EXPANDED: f32 = 394.;
 const QUEUE: f32 = 546.;
 const INSET: f32 = native_ui::desktop::FLOW_PADDING as f32;
 pub(crate) fn starting_size(queue: bool) -> (f32, f32) {
@@ -30,6 +31,7 @@ pub(crate) fn starting_size(queue: bool) -> (f32, f32) {
 }
 
 const CHART: f32 = native_ui::desktop::FLOW_CHART_HEIGHT as f32;
+const BAR: f32 = 6.;
 
 macro_rules! glyph {
     ($name:literal) => {
@@ -78,6 +80,13 @@ fn state(j: &Value) -> &str {
 }
 fn num(j: &Value, key: &str) -> u64 {
     j[key].as_u64().unwrap_or(0)
+}
+fn spent(seconds: u64) -> String {
+    match seconds {
+        0..=59 => format!("{seconds} с"),
+        60..=3599 => format!("{} мин {} с", seconds / 60, seconds % 60),
+        _ => format!("{} ч {} мин", seconds / 3600, seconds % 3600 / 60),
+    }
 }
 fn draft(data: &Value) -> bool {
     data["draft"]["sources"]
@@ -192,7 +201,7 @@ impl Desktop {
             QUEUE
         } else if self.local["inline_queue"] == true {
             if self.job().is_some_and(active) {
-                540.
+                606.
             } else {
                 440.
             }
@@ -347,6 +356,19 @@ impl Desktop {
                 }
                 self.local["shown"] = j["id"].clone();
                 self.local["history"] = json!([]);
+                self.local["elapsed"] = json!(0);
+                self.local["tick"] = Value::Null;
+            }
+            // Time spent copying: a pause or a wait in the queue does not count.
+            let now = native_flow::clock();
+            if state(j) == "running" {
+                if let Some(tick) = self.local["tick"].as_u64() {
+                    let spent = num(&self.local, "elapsed") + now.saturating_sub(tick);
+                    self.local["elapsed"] = json!(spent);
+                }
+                self.local["tick"] = json!(now);
+            } else {
+                self.local["tick"] = Value::Null;
             }
             if state(j) == "running" {
                 let mut history: Vec<[u64; 2]> =
@@ -504,7 +526,7 @@ impl Desktop {
         self.pressable(element, id, label.into(), ButtonKind::Toolbar, action, cx)
     }
 
-    fn chrome(&self, w: &Window) -> Div {
+    fn chrome(&self) -> Div {
         let c = self.theme.tokens.colors;
         let mut bar = row()
             .h(px(40.))
@@ -525,15 +547,6 @@ impl Desktop {
             );
         for (id, area, asset) in [
             ("min", WindowControlArea::Min, glyph!("subtract")),
-            (
-                "max",
-                WindowControlArea::Max,
-                if w.is_maximized() {
-                    glyph!("arrow_minimize")
-                } else {
-                    glyph!("square")
-                },
-            ),
             ("close", WindowControlArea::Close, glyph!("dismiss")),
         ] {
             bar = bar.child(
@@ -590,51 +603,39 @@ impl Desktop {
             "running" => Rgb::from_hex(0x1f6b45),
             _ => c.muted,
         };
-        let progress = div()
-            .absolute()
-            .bottom(px(0.))
-            .left(px(0.))
-            .h(px(3.))
-            .w(gpui::relative(share))
-            .bg(gpui_rgb(ink));
         let base = div().relative().w_full().flex_shrink_0().overflow_hidden();
         if !details {
             return base
-                .h(px(3.))
-                .rounded(px(1.5))
+                .h(px(BAR))
+                .rounded(px(BAR / 2.))
                 .bg(gpui_rgb(c.rule))
-                .child(progress);
+                .child(
+                    div()
+                        .h_full()
+                        .rounded(px(BAR / 2.))
+                        .w(gpui::relative(share))
+                        .bg(gpui_rgb(ink)),
+                );
         }
+        // The chart is the same bar grown tall: the filled part is the work done, and its
+        // upper edge is the speed at that point.
         let samples: Vec<[u64; 2]> =
             serde_json::from_value(self.local["history"].clone()).unwrap_or_default();
         let data = trace(&samples, total);
+        let rule = c.muted;
         let chart = gpui::canvas(
             |_, _, _| (),
             move |bounds, (), win, _| {
+                if data.len() < 2 || share <= 0. {
+                    return;
+                }
                 let x = f32::from(bounds.origin.x);
                 let y = f32::from(bounds.origin.y);
                 let width = f32::from(bounds.size.width);
                 let height = f32::from(bounds.size.height);
                 let pt = |a: f32, b: f32| gpui::point(px(x + a), px(y + b));
-                let mut grid = gpui::PathBuilder::stroke(px(0.65));
-                for i in 1..20 {
-                    let k = i as f32 * width / 20.;
-                    grid.move_to(pt(k, 0.));
-                    grid.line_to(pt(k, height));
-                }
-                for i in 1..4 {
-                    let k = i as f32 * height / 4.;
-                    grid.move_to(pt(0., k));
-                    grid.line_to(pt(width, k));
-                }
-                if let Ok(path) = grid.build() {
-                    win.paint_path(path, gpui_rgb(c.rule));
-                }
-                if data.len() < 2 || share <= 0. {
-                    return;
-                }
                 let mut area = gpui::PathBuilder::fill();
-                let mut stroke = gpui::PathBuilder::stroke(px(1.7));
+                let mut stroke = gpui::PathBuilder::stroke(px(1.5));
                 area.move_to(pt(0., height));
                 stroke.move_to(pt(0., data[0].1 * height));
                 for (a, b) in data.iter().copied() {
@@ -647,29 +648,32 @@ impl Desktop {
                 area.line_to(pt(end, height));
                 area.close();
                 if let Ok(path) = area.build() {
-                    win.paint_path(path, gpui_rgba(ink, 36));
+                    win.paint_path(path, gpui_rgba(ink, 56));
                 }
                 if let Ok(path) = stroke.build() {
                     win.paint_path(path, gpui_rgb(ink));
                 }
+                // The current speed, carried across the part still to copy.
                 let mut dash = gpui::PathBuilder::stroke(px(1.));
-                let mut yy = top;
-                while yy < height {
-                    dash.move_to(pt(end, yy));
-                    dash.line_to(pt(end, (yy + 3.).min(height)));
-                    yy += 5.;
+                let mut xx = end + 6.;
+                while xx < width {
+                    dash.move_to(pt(xx, top));
+                    dash.line_to(pt((xx + 3.).min(width), top));
+                    xx += 6.;
                 }
                 if let Ok(path) = dash.build() {
-                    win.paint_path(path, gpui_rgba(ink, 153));
+                    win.paint_path(path, gpui_rgba(rule, 153));
                 }
                 let dot = gpui::Bounds {
-                    origin: pt(end - 3.25, top - 3.25),
-                    size: gpui::size(px(6.5), px(6.5)),
+                    origin: pt(end - 3., top - 3.),
+                    size: gpui::size(px(6.), px(6.)),
                 };
-                win.paint_quad(gpui::fill(dot, gpui_rgb(ink)).corner_radii(px(3.25)));
+                win.paint_quad(gpui::fill(dot, gpui_rgb(ink)).corner_radii(px(3.)));
             },
         )
         .absolute()
+        .top(px(0.))
+        .left(px(0.))
         .size_full();
         let legend = match state(j) {
             "paused" => "Пауза".into(),
@@ -677,25 +681,70 @@ impl Desktop {
             _ => String::new(),
         };
         base.h(px(CHART))
-            .rounded(px(4.))
-            .border_1()
-            .border_color(gpui_rgb(c.rule))
-            .bg(gpui_rgb(c.paper))
+            .rounded(px(6.))
+            .bg(gpui_rgb(c.rule))
             .child(chart)
-            .child(progress)
             .when(!legend.is_empty(), |el| {
                 el.child(
                     div()
                         .absolute()
-                        .top(px(9.))
+                        .top(px(8.))
                         .right(px(10.))
-                        .px(px(3.))
-                        .py(px(1.))
                         .text_size(px(12.))
-                        .bg(gpui_rgb(c.paper))
                         .child(legend),
                 )
             })
+    }
+    /// What is left, shown under the chart in place of the footer line.
+    fn facts(&self, j: &Value) -> Div {
+        let c = self.theme.tokens.colors;
+        let p = &j["progress"];
+        let left_files = num(j, "files").saturating_sub(num(j, "copied"));
+        let left_bytes = num(p, "total").saturating_sub(num(p, "bytes"));
+        let speed = if state(j) == "running" {
+            num(j, "speed")
+        } else {
+            0
+        };
+        let mut left = Vec::new();
+        if left_files > 0 {
+            left.push(format!(
+                "{left_files} {}",
+                plural(left_files, ["файл", "файла", "файлов"])
+            ));
+        }
+        if left_bytes > 0 {
+            left.push(size(left_bytes));
+        }
+        let mut facts = row()
+            .mt(px(16.))
+            .pt(px(12.))
+            .gap(px(32.))
+            .flex_shrink_0()
+            .border_t_1()
+            .border_color(gpui_rgb(c.rule));
+        for (label, value) in [
+            ("Осталось", left.join(" · ")),
+            (
+                "До конца",
+                match state(j) {
+                    "paused" => "на паузе".into(),
+                    _ => time_left(left_bytes, speed).unwrap_or_default(),
+                },
+            ),
+            ("Прошло", spent(num(&self.local, "elapsed") / 1000)),
+        ] {
+            if !value.is_empty() {
+                facts = facts.child(
+                    stack()
+                        .w_auto()
+                        .flex_shrink_0()
+                        .child(self.caption(label).line_height(px(16.)))
+                        .child(value),
+                );
+            }
+        }
+        facts
     }
     fn controls(&self, j: &Value, cx: &mut Context<Self>) -> Div {
         let id = j["id"].as_str().unwrap_or_default();
@@ -771,15 +820,19 @@ impl Desktop {
             .gap(px(6.));
         {
             // First disclosure replaces the bar; the next reveals the queue under that same chart.
-            let action = if expanded || !active(j) {
+            // The first disclosure grows the bar into the chart; the queue opens under it
+            // from "Все задания". A finished job has no chart, so it goes straight there.
+            let action = if inline || !active(j) {
                 "inline_queue"
             } else {
                 "details"
             };
             let hint = if inline {
                 "Свернуть очередь (Esc)"
-            } else if expanded || !active(j) {
+            } else if !active(j) {
                 "Показать очередь и историю"
+            } else if expanded {
+                "Свернуть график скорости (Ctrl+M)"
             } else {
                 "Показать график скорости (Ctrl+M)"
             };
@@ -796,7 +849,7 @@ impl Desktop {
                 .rounded(px(6.))
                 .hover(move |e| e.bg(gpui_rgb(c.selected)))
                 .child(symbol(
-                    if inline {
+                    if inline || (expanded && active(j)) {
                         glyph!("chevron_up")
                     } else {
                         glyph!("chevron_down")
@@ -806,6 +859,8 @@ impl Desktop {
                 ))
                 .child(if inline {
                     "Свернуть очередь"
+                } else if expanded && active(j) {
+                    "Меньше сведений"
                 } else {
                     "Подробнее"
                 })
@@ -823,7 +878,33 @@ impl Desktop {
                 cx,
             ));
         }
-        foot.child(div().flex_1()).child(self.caption(text))
+        foot = foot.child(div().flex_1());
+        if expanded && active(j) {
+            if inline {
+                return foot;
+            }
+            let all = row()
+                .id("all-jobs")
+                .w_auto()
+                .h(px(28.))
+                .px(px(10.))
+                .flex_shrink_0()
+                .cursor_pointer()
+                .rounded(px(6.))
+                .text_size(px(12.))
+                .text_color(gpui_rgb(c.muted))
+                .hover(move |e| e.bg(gpui_rgb(c.selected)))
+                .child("Все задания");
+            return foot.pr(px(13.)).child(self.pressable(
+                all,
+                "all-jobs".into(),
+                "Показать очередь и историю".into(),
+                ButtonKind::Toolbar,
+                json!({"ui":"inline_queue"}),
+                cx,
+            ));
+        }
+        foot.child(self.caption(text))
     }
     fn transfer(&self, j: &Value, cx: &mut Context<Self>) -> Div {
         let c = self.theme.tokens.colors;
@@ -832,7 +913,7 @@ impl Desktop {
         let mut body = stack()
             .when(!inline, |el| el.flex_1().min_h_0())
             .when(inline, |el| {
-                el.h(px(if active(j) { 244. } else { 144. }))
+                el.h(px(if active(j) { 310. } else { 144. }))
                     .flex_shrink_0()
             })
             .bg(gpui_rgb(c.paper))
@@ -898,6 +979,9 @@ impl Desktop {
                             .flex_shrink_0(),
                     ),
             );
+            if expanded {
+                body = body.child(self.facts(j));
+            }
         } else {
             let done = state(j) == "done";
             let skipped = num(p, "skipped");
@@ -1481,7 +1565,7 @@ impl Desktop {
             .child(bar)
             .child(content)
     }
-    pub(crate) fn draw(&mut self, shell: Div, w: &mut Window, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn draw(&mut self, shell: Div, _: &mut Window, cx: &mut Context<Self>) -> Div {
         let c = self.theme.tokens.colors;
         let mut frame = shell
             .text_size(px(13.))
@@ -1491,7 +1575,7 @@ impl Desktop {
                 "Inter"
             })
             .line_height(px(18.))
-            .child(self.chrome(w))
+            .child(self.chrome())
             .on_drop(cx.listener(|this, files: &gpui::ExternalPaths, _, cx| {
                 if !this.local["cancel"].is_string() {
                     (this.send)(json!({"cmd":"drop","paths":files.paths()}));
