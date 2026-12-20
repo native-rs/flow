@@ -66,6 +66,7 @@ jobs:
           $stage = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/preview-files"
           Copy-Item target/release/Flow.exe "$stage/Flow.exe"
           Copy-Item vendor/native-desktop/LICENSE "$stage/gpui-apache.txt"
+          Copy-Item assets/Inter-OFL.txt "$stage/Inter-LICENSE.txt"
           $manifest = Get-Content setup.json -Raw | ConvertFrom-Json
           $manifest.version = $version
           $file = "$env:RUNNER_TEMP/setup.json"

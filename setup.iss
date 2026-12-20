@@ -28,6 +28,7 @@ Compression=lzma2
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 [Files]
 Source: "vendor\native-desktop\LICENSE"; DestDir: "{app}"; DestName: "gpui-apache.txt"; Flags: ignoreversion
+Source: "assets\Inter-OFL.txt"; DestDir: "{app}"; DestName: "Inter-LICENSE.txt"; Flags: ignoreversion
 Source: "target\release\Flow.exe"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{autoprograms}\native.\Flow"; Filename: "{app}\Flow.exe"
