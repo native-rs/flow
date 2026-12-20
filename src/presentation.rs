@@ -1406,14 +1406,7 @@ impl Desktop {
             ("folder", glyph!("folder"), "Папка"),
             ("paste", glyph!("clipboard_paste"), "Вставить"),
         ] {
-            bar = bar.child(self.command(
-                cmd,
-                Some(glyph),
-                label,
-                false,
-                json!({"cmd":cmd}),
-                cx,
-            ));
+            bar = bar.child(self.command(cmd, Some(glyph), label, false, json!({"cmd":cmd}), cx));
         }
         if self.job().is_some() && !draft(&self.data) {
             bar = bar.child(div().flex_1()).child(self.icon_action(
