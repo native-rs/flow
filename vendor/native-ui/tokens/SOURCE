@@ -1,6 +1,0 @@
-repo: native-rs/design
-file: tokens/native-ui.v2.json
-commit: 6ca35d7912b389dae552dbf795128f82e0a4571f
-revision: 2.9.0
-release: 1.0.0
-layout: tokens/desktop.v1.json
