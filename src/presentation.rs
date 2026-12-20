@@ -359,9 +359,10 @@ impl Desktop {
                 self.local["elapsed"] = json!(0);
                 self.local["tick"] = Value::Null;
             }
-            // Time spent copying: a pause or a wait in the queue does not count.
+            // Time spent working, checks between files included: a pause or a wait in the
+            // queue does not count.
             let now = native_flow::clock();
-            if state(j) == "running" {
+            if matches!(state(j), "running" | "scanning" | "verifying" | "finishing") {
                 if let Some(tick) = self.local["tick"].as_u64() {
                     let spent = num(&self.local, "elapsed") + now.saturating_sub(tick);
                     self.local["elapsed"] = json!(spent);
@@ -621,12 +622,21 @@ impl Desktop {
         // upper edge is the speed at that point.
         let samples: Vec<[u64; 2]> =
             serde_json::from_value(self.local["history"].clone()).unwrap_or_default();
-        let data = trace(&samples, total);
+        let mut data = trace(&samples, total);
+        // A job reopened part-way has no speed yet for what was copied before; the fill
+        // still has to reach the real progress, so that part is drawn as a plain block.
+        let measured = data.len() > 1;
+        if !measured {
+            data = vec![(0., 0.)];
+        }
+        if let Some(last) = data.last().copied().filter(|last| last.0 < share) {
+            data.push((share, last.1));
+        }
         let rule = c.muted;
         let chart = gpui::canvas(
             |_, _, _| (),
             move |bounds, (), win, _| {
-                if data.len() < 2 || share <= 0. {
+                if share <= 0. {
                     return;
                 }
                 let x = f32::from(bounds.origin.x);
@@ -649,6 +659,9 @@ impl Desktop {
                 area.close();
                 if let Ok(path) = area.build() {
                     win.paint_path(path, gpui_rgba(ink, 56));
+                }
+                if !measured {
+                    return;
                 }
                 if let Ok(path) = stroke.build() {
                     win.paint_path(path, gpui_rgb(ink));
