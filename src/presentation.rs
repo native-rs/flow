@@ -629,6 +629,8 @@ impl Desktop {
         if !measured {
             data = vec![(0., 0.)];
         }
+        // Only the fill is carried on to the progress: the line stays on what was measured.
+        let known = data.len();
         if let Some(last) = data.last().copied().filter(|last| last.0 < share) {
             data.push((share, last.1));
         }
@@ -648,14 +650,16 @@ impl Desktop {
                 let mut stroke = gpui::PathBuilder::stroke(px(1.5));
                 area.move_to(pt(0., height));
                 stroke.move_to(pt(0., data[0].1 * height));
-                for (a, b) in data.iter().copied() {
+                for (i, (a, b)) in data.iter().copied().enumerate() {
                     let at = pt(a * width, b * height);
                     area.line_to(at);
-                    stroke.line_to(at);
+                    if i < known {
+                        stroke.line_to(at);
+                    }
                 }
-                let last = *data.last().unwrap();
+                area.line_to(pt(data.last().unwrap().0 * width, height));
+                let last = data[known - 1];
                 let (end, top) = (last.0 * width, last.1 * height);
-                area.line_to(pt(end, height));
                 area.close();
                 if let Ok(path) = area.build() {
                     win.paint_path(path, gpui_rgba(ink, 56));
