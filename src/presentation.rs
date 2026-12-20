@@ -1401,12 +1401,19 @@ impl Desktop {
             .px(px(14.))
             .border_b_1()
             .border_color(gpui_rgb(c.rule));
-        for (cmd, label) in [
-            ("files", "Файлы"),
-            ("folder", "Папка"),
-            ("paste", "Вставить"),
+        for (cmd, glyph, label) in [
+            ("files", glyph!("document"), "Файлы"),
+            ("folder", glyph!("folder"), "Папка"),
+            ("paste", glyph!("clipboard_paste"), "Вставить"),
         ] {
-            bar = bar.child(self.button(cmd, label, false, json!({"cmd":cmd}), cx));
+            bar = bar.child(self.command(
+                cmd,
+                Some(glyph),
+                label,
+                false,
+                json!({"cmd":cmd}),
+                cx,
+            ));
         }
         if self.job().is_some() && !draft(&self.data) {
             bar = bar.child(div().flex_1()).child(self.icon_action(

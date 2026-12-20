@@ -184,6 +184,18 @@ impl Desktop {
         action: Value,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        self.command(id, None, label, primary, action, cx)
+    }
+    /// A button with an optional leading 16 px glyph in the label colour.
+    pub fn command(
+        &self,
+        id: impl Into<SharedString>,
+        glyph: Option<&'static [u8]>,
+        label: impl Into<SharedString>,
+        primary: bool,
+        action: Value,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let role = if primary {
             ButtonKind::Primary
         } else {
@@ -214,6 +226,16 @@ impl Desktop {
             .flex()
             .items_center()
             .justify_center()
+            .gap(dip(theme.metrics.gap_sm))
+            .when_some(glyph, |el, data| {
+                el.child(
+                    svg()
+                        .data(data)
+                        .size(px(16.))
+                        .flex_shrink_0()
+                        .text_color(gpui_rgb(style.text)),
+                )
+            })
             .child(label.clone())
             .id(id.clone())
             .flex_shrink_0()
