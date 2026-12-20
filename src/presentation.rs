@@ -672,7 +672,7 @@ impl Desktop {
                 }
                 // The current speed, carried across the part still to copy.
                 let mut dash = gpui::PathBuilder::stroke(px(1.));
-                let mut xx = end + 6.;
+                let mut xx = data.last().unwrap().0 * width + 6.;
                 while xx < width {
                     dash.move_to(pt(xx, top));
                     dash.line_to(pt((xx + 3.).min(width), top));
