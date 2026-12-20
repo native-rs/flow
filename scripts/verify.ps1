@@ -166,7 +166,7 @@ try {
   if (!$app) { throw 'Flow exited' }
   $originalId = $app.Id
 
-  Wait-Layout $app 228
+  Wait-Layout $app 231
   Wait-State 'running'
   # Initialize UIA without invoking buttons, then exercise the installed Flow by real keys.
   $windowElement = [Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
@@ -196,12 +196,12 @@ try {
   Save-Window $app 'frames/keyboard-safe-confirmation'
   # Enter on opening activates only the safe way out. Esc must also restore the opener.
   Send-FlowKey $app '{ENTER}'
-  Wait-Layout $app 228
+  Wait-Layout $app 231
   Expect-Focus $app $cancelId 'Остановить передачу…'
   Send-FlowKey $app ' '
   Wait-Layout $app 248
   Send-FlowKey $app '{ESC}'
-  Wait-Layout $app 228
+  Wait-Layout $app 231
   Expect-Focus $app $cancelId 'Остановить передачу…'
   Wait-State 'paused'
 
@@ -214,8 +214,8 @@ try {
   Send-FlowKey $app '{TAB}'
   Expect-Focus $app 'details' 'Показать график скорости'
   Send-FlowKey $app ' '
-  Wait-Layout $app 328
-  Expect-Focus $app 'details' 'Показать очередь и историю'
+  Wait-Layout $app 394
+  Expect-Focus $app 'details' 'Свернуть график скорости'
   Save-Window $app 'frames/001-details'
   Send-FlowKey $app '+{TAB}'
   Send-FlowKey $app '+{TAB}'
@@ -232,7 +232,7 @@ try {
   $before = (Read-Progress).bytes
   Wait-Until { (Read-Progress).bytes -gt $before } 'progress while minimized'
   [void][FlowShot]::ShowWindow($app.MainWindowHandle,9)
-  Wait-Layout $app 328
+  Wait-Layout $app 394
   if ((!$app.CloseMainWindow()) -or (!$app.WaitForExit(9000))) { throw 'Flow did not close' }
   Wait-State 'paused'
 
@@ -241,7 +241,7 @@ try {
   Wait-Layout $app 546 'cold --show-queue'
   Save-Window $app 'frames/003-queue-cold'
   Click-InWindow $app 521 61
-  Wait-Layout $app 228
+  Wait-Layout $app 231
   $show = Start-Process -FilePath $env:FLOW_TEST_EXE -ArgumentList '--show-queue' -PassThru
   if (!$show.WaitForExit(9000) -or $show.ExitCode) { throw 'queue activation failed' }
   $instances = @(Get-Process Flow | Where-Object Path -eq $env:FLOW_TEST_EXE)
@@ -249,7 +249,7 @@ try {
   Wait-Layout $app 546 'warm --show-queue'
   Save-Window $app 'frames/004-queue-warm'
   Click-InWindow $app 521 61
-  Wait-Layout $app 228
+  Wait-Layout $app 231
   Click-InWindow $app 469 78
   Wait-State 'running'
   $env:FLOW_TEST_VERIFY_HOLD = "$env:RUNNER_TEMP/flow-ui-job.json"
@@ -259,12 +259,12 @@ try {
   Save-Window $app 'desktop'
   # The focused transport button no longer exists after completion. Keyboard
   # shortcuts still have to reach the window rather than a stale focus target.
-  Wait-Layout $app 228 'completed transfer returned to compact view'
+  Wait-Layout $app 231 'completed transfer returned to compact view'
   for ($toggle = 0; $toggle -lt 3; $toggle++) {
     Send-FlowKey $app '^q'
     Wait-Layout $app 546 'Ctrl+Q reached the window after transfer completion'
     Send-FlowKey $app '^q'
-    Wait-Layout $app 228 'Ctrl+Q returned to the completed transfer'
+    Wait-Layout $app 231 'Ctrl+Q returned to the completed transfer'
   }
 
   # Explicit destructive confirmation, only for a newly created local test job.
