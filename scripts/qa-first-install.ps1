@@ -84,4 +84,29 @@ if(!(Test-Path $off) -or [IO.File]::ReadAllText($sentinel) -cne 'synthetic user 
 RequireShellEntries
 $updated=Sha "$dir\$exeName"
 if((InvokeSetup $un '/silent') -ne 0 -or (Test-Path $key) -or (Test-Path "$dir\$exeName") -or (Test-Path $marker) -or !(Test-Path $off) -or !(Test-Path $sentinel) -or !(Test-Path $obsolete) -or !(Test-Path $foreign)){throw 'Remove after upgrade damaged data or left installed state'}
-[ordered]@{app=$id;old=$Previous;candidate=$Version;oldSetup=$sum;newSetup=(Sha $c);oldExe=$oldExe;newExe=$updated;modifiedNsisRejected=$isNSIS;lockedRollback=$true;retainedUserState=$true;arpCountBeforeRemove=1;standalone=$true} | ConvertTo-Json | Tee-Object 'nsis-upgrade.json'
+
+
+if ((Test-Path -LiteralPath $link) -or (Test-Path -LiteralPath $send) -or (Test-Path -LiteralPath 'HKCU:\Software\Classes\Directory\Background\shell\native.Flow.Preview')){throw 'Removal left an original owned Start link, SendTo link or context menu'}
+if ($isNSIS -and $id -eq 'native.flow') {
+ # Repeat using existing harmless user state; the current main flow above already
+ # established that the exact original integrates and uninstalls cleanly.
+ if((InvokeSetup $f '/S') -ne 0){throw 'Could not recreate genuine previous install for user route test'}
+ $verb='HKCU:\Software\Classes\Directory\Background\shell\native.Flow.Preview'
+ $command=Join-Path $verb 'command'
+ $customCommand='"C:\Windows\System32\notepad.exe" "%1"'
+ Set-Item -LiteralPath $command -Value $customCommand
+ $null=New-ItemProperty -LiteralPath $verb -Name 'user-owned-color' -Value 'preserve' -PropertyType String -Force
+ $userShortcut=$wsh.CreateShortcut([string]$send);$userShortcut.TargetPath=$foreign;$userShortcut.Arguments='';$userShortcut.Save()
+ $userLinkHash=Sha $send
+ function AssertUserRoutes {
+   if(!(Test-Path -LiteralPath $send) -or (Sha $send) -cne $userLinkHash -or $wsh.CreateShortcut([string]$send).TargetPath -ine $foreign){throw 'User-customized Send To entry changed'}
+   if((Get-Item -LiteralPath $command).GetValue('') -cne $customCommand -or (Get-Item -LiteralPath $verb).GetValue('user-owned-color') -cne 'preserve'){throw 'User-customized directory menu changed'}
+ }
+ if((InvokeSetup $c '/silent') -ne 0 -or (Get-ItemProperty $key).DisplayVersion -cne $Version){throw 'Could not update in place with custom shell links'}
+ AssertUserRoutes
+ if((InvokeSetup $un '/silent') -ne 0 -or (Test-Path -LiteralPath $key) -or (Test-Path "$dir\$exeName")){throw 'Removal failed after preserving user routes'}
+ AssertUserRoutes
+ if([IO.File]::ReadAllText($foreign) -cne 'user-owned' -or !(Test-Path $off)){throw 'User files or opt-out disappeared'}
+}
+
+[ordered]@{userRoutePreservation=$isNSIS;app=$id;old=$Previous;candidate=$Version;oldSetup=$sum;newSetup=(Sha $c);oldExe=$oldExe;newExe=$updated;modifiedNsisRejected=$isNSIS;lockedRollback=$true;retainedUserState=$true;arpCountBeforeRemove=1;standalone=$true} | ConvertTo-Json | Tee-Object 'nsis-upgrade.json'

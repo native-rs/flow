@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 env:
-  NATIVE_SETUP_REV: 67d01a2783b73f288c7a04e0262c3ce936ded147
+  NATIVE_SETUP_REV: f691416be7babc05b86b19cfb645559b6a415d27
 jobs:
   engine:
     runs-on: ubuntu-latest
@@ -226,7 +226,7 @@ jobs:
                 (.assets | map(.name)) as $names
                 | ($names | index($n)) != null
                   and ($names | index($n + ".sha256")) != null;
-              (.isDraft | not) and installer($preview) and (.isPrerelease or installer($stable))
+              (.isDraft | not) and (.isPrerelease | not) and installer($preview) and installer($stable)
             ' "$RUNNER_TEMP/existing.json"
             echo "Version already published. Existing metadata and files kept."
             exit 0
