@@ -407,7 +407,7 @@ pub fn open(
 
 #[cfg(test)]
 mod shared_accent_tests {
-    use super::*;
+    use super::{Material, app_accent, profile};
     use native_ui::{Accent, ThemeMode};
 
     #[test]
