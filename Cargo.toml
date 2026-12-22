@@ -1,6 +1,6 @@
 [package]
 name = "native-flow"
-version = "0.3.7"
+version = "0.3.8"
 edition = "2024"
 publish = false
 
@@ -9,16 +9,16 @@ name = "Flow"
 path = "src/main.rs"
 
 [dependencies]
-native-contracts = {git="https://github.com/native-rs/sdk",rev="0ba94c5078e3131b650c033aa9d762d8e1e13471"}
+native-contracts = {git="https://github.com/native-rs/sdk",rev="67d01a2783b73f288c7a04e0262c3ce936ded147"}
 serde = {version="1",features=["derive"]}
 serde_json = "1"
 sha2 = "0.10"
 tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]
-native-bridge = {git="https://github.com/native-rs/bridge",rev="a3b51fff15a205f4c16efbad63357c4352b0196f"}
+native-bridge = {git="https://github.com/native-rs/bridge",rev="80cc2c43728a94cc52830760ac437de21b75ff17"}
 rfd = {version="0.15",default-features=false}
-native-ui = {git="https://github.com/native-rs/sdk",rev="a8fdbf43fd90306c808fd80a883fa5bf70633e84",features=["gpui"]}
+native-ui = {git="https://github.com/native-rs/sdk",rev="67d01a2783b73f288c7a04e0262c3ce936ded147",features=["gpui"]}
 gpui = "=0.3.0"
 gpui_platform = "=0.3.0"
 async-channel = "2"
@@ -30,8 +30,8 @@ windows-sys = {version="0.61",features=["Win32_Foundation","Win32_System_Library
 libc = "0.2"
 
 [dev-dependencies]
-native-bridge = {git="https://github.com/native-rs/bridge",rev="a3b51fff15a205f4c16efbad63357c4352b0196f"}
+native-bridge = {git="https://github.com/native-rs/bridge",rev="80cc2c43728a94cc52830760ac437de21b75ff17"}
 
 # Bridge and Flow share one set of request types.
 [patch."https://github.com/native-rs/bridge"]
-native-contracts = {git="https://github.com/native-rs/sdk",rev="0ba94c5078e3131b650c033aa9d762d8e1e13471"}
+native-contracts = {git="https://github.com/native-rs/sdk",rev="67d01a2783b73f288c7a04e0262c3ce936ded147"}

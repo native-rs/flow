@@ -600,8 +600,7 @@ impl Desktop {
         let share = fraction(num(p, "bytes"), total);
         let ink = match state(j) {
             "paused" => c.warning,
-            "running" if self.theme.scheme == ColorScheme::Dark => Rgb::from_hex(0x8fd3a8),
-            "running" => Rgb::from_hex(0x1f6b45),
+            "running" => c.action,
             _ => c.muted,
         };
         let base = div().relative().w_full().flex_shrink_0().overflow_hidden();

@@ -57,6 +57,19 @@ function Save-Window($app,$name){
     $im.Dispose()
 }
 
+function Assert-MeterPixels([string]$file,[int]$r,[int]$g,[int]$b) {
+    $bmp=[Drawing.Bitmap]::new((Resolve-Path $file).Path)
+    try {
+        $hits=0
+        for ($y=0; $y -lt $bmp.Height; $y++) {
+            for ($x=0; $x -lt $bmp.Width; $x+=2) {
+                $c=$bmp.GetPixel($x,$y)
+                if ([Math]::Abs($c.R-$r) -le 2 -and [Math]::Abs($c.G-$g) -le 2 -and [Math]::Abs($c.B-$b) -le 2) { $hits++ }
+            }
+        }
+        if ($hits -lt 12) {throw "No rendered meter in expected accent on $file (found $hits samples)"}
+    } finally { $bmp.Dispose() }
+}
 function Wait-Until($check, [string]$why, [int]$seconds = 10) {
   $end = [DateTime]::UtcNow.AddSeconds($seconds)
   do {
@@ -153,6 +166,8 @@ function Wait-State ([string]$state) {
   Wait-Until { (Read-Progress).state -eq $state } "transfer state $state (was $((Read-Progress).state))"
 }
 $core = Join-Path $env:LOCALAPPDATA 'native/core/settings.v1.json'
+$look = Join-Path (Split-Path $core) 'look.v1.txt'
+if (Test-Path -LiteralPath $look) { throw 'Expected no saved appearance in the disposable fixture' }
 if (Test-Path -LiteralPath $core) { throw 'Expected a fresh hosted Flow test profile' }
 New-Item -ItemType Directory -Force (Split-Path $core) | Out-Null
 '{"schema":1,"shared":{"theme":"light","notifications":true},"shortcuts":{}}' | Set-Content -LiteralPath $core -Encoding utf8NoBOM
@@ -176,6 +191,7 @@ try {
   [void][FlowShot]::SetCursorPos(4,4)
   New-Item -ItemType Directory -Force frames | Out-Null
   Save-Window $app 'compact-running'
+  Assert-MeterPixels 'compact-running.png' 31 107 69
   $toggleId = "$($hold.id)-pause-resume"
   $cancelId = "$($hold.id)-cancel"
   Send-FlowKey $app '{TAB}'
@@ -242,6 +258,8 @@ try {
   Wait-Until { (Read-Progress).state -eq 'running' -and (Read-Progress).bytes -gt $before } 'progress with no Flow window'
   if (Get-FlowWindow) { throw 'a hidden copy unexpectedly opened a window' }
 
+  # Use Hub's shared file format. Flow only consumes its own accent.
+  @('accent.flow=teal','accent.clip=orange') | Set-Content -Encoding utf8NoBOM -LiteralPath $look
   # Cold activation opens the queue; a second activation brings back that same process and queue.
   $app = Start-Process -FilePath $env:FLOW_TEST_EXE -ArgumentList '--show-queue' -PassThru
   Wait-Layout $app 546 'cold --show-queue'
@@ -256,6 +274,8 @@ try {
   Save-Window $app 'frames/004-queue-warm'
   Click-InWindow $app 521 61
   Wait-Layout $app 231
+  Save-Window $app 'frames/005-reopened-teal'
+  Assert-MeterPixels 'frames/005-reopened-teal.png' 14 107 107
   # Reopened controls talk to the original worker, rather than a second transfer.
   Wait-State 'running'
   Tab-To $app $toggleId 'Приостановить передачу'
@@ -336,7 +356,7 @@ try {
   Write-Host ("Desktop check failed: {0} at {1}" -f $_.Exception.Message,$_.ScriptStackTrace)
   throw
 } finally {
-  Remove-Item -LiteralPath $core -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $look,$core -ErrorAction SilentlyContinue
   @((Get-Process Flow -ErrorAction SilentlyContinue) | Where-Object { $_.Path -eq $env:FLOW_TEST_EXE }) | ForEach-Object {
      # Only this disposable fixture owns the EXE. Do not mask a real assertion with cleanup timeout.
      if ($failedFixture) { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }

@@ -1,10 +1,10 @@
 [Setup]
 AppId=native.Flow
 AppName=Flow
-AppVersion=0.3.7
-VersionInfoVersion=0.3.7.0
-VersionInfoProductVersion=0.3.7.0
-VersionInfoProductTextVersion=0.3.7
+AppVersion=0.3.8
+VersionInfoVersion=0.3.8.0
+VersionInfoProductVersion=0.3.8.0
+VersionInfoProductTextVersion=0.3.8
 AppPublisher=native.
 DefaultDirName={localappdata}\Programs\native\Flow
 DefaultGroupName=native.
@@ -22,7 +22,7 @@ RestartApplications=no
 SetupIconFile=assets\mark.ico
 UninstallDisplayIcon={app}\Flow.exe
 OutputDir=dist
-OutputBaseFilename=Flow-Setup-0.3.7-x64
+OutputBaseFilename=Flow-Setup-0.3.8-x64
 Compression=lzma2
 [Languages]
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"

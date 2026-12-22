@@ -3027,9 +3027,9 @@ dependencies = [
 [[package]]
 name = "native-bridge"
 version = "0.1.0"
-source = "git+https://github.com/native-rs/bridge?rev=a3b51fff15a205f4c16efbad63357c4352b0196f#a3b51fff15a205f4c16efbad63357c4352b0196f"
+source = "git+https://github.com/native-rs/bridge?rev=80cc2c43728a94cc52830760ac437de21b75ff17#80cc2c43728a94cc52830760ac437de21b75ff17"
 dependencies = [
- "native-contracts 0.1.0 (git+https://github.com/native-rs/bridge?rev=a3b51fff15a205f4c16efbad63357c4352b0196f)",
+ "native-contracts",
  "native-window-chrome",
  "serde_json",
  "thiserror 2.0.21",
@@ -3039,17 +3039,7 @@ dependencies = [
 [[package]]
 name = "native-contracts"
 version = "0.1.0"
-source = "git+https://github.com/native-rs/sdk?rev=0ba94c5078e3131b650c033aa9d762d8e1e13471#0ba94c5078e3131b650c033aa9d762d8e1e13471"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "native-contracts"
-version = "0.1.0"
-source = "git+https://github.com/native-rs/bridge?rev=a3b51fff15a205f4c16efbad63357c4352b0196f#a3b51fff15a205f4c16efbad63357c4352b0196f"
+source = "git+https://github.com/native-rs/sdk?rev=67d01a2783b73f288c7a04e0262c3ce936ded147#67d01a2783b73f288c7a04e0262c3ce936ded147"
 dependencies = [
  "serde",
  "serde_json",
@@ -3058,14 +3048,14 @@ dependencies = [
 
 [[package]]
 name = "native-flow"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "async-channel",
  "gpui",
  "gpui_platform",
  "libc",
  "native-bridge",
- "native-contracts 0.1.0 (git+https://github.com/native-rs/sdk?rev=0ba94c5078e3131b650c033aa9d762d8e1e13471)",
+ "native-contracts",
  "native-ui",
  "raw-window-handle",
  "rfd",
@@ -3080,7 +3070,7 @@ dependencies = [
 [[package]]
 name = "native-ui"
 version = "1.0.0"
-source = "git+https://github.com/native-rs/sdk?rev=a8fdbf43fd90306c808fd80a883fa5bf70633e84#a8fdbf43fd90306c808fd80a883fa5bf70633e84"
+source = "git+https://github.com/native-rs/sdk?rev=67d01a2783b73f288c7a04e0262c3ce936ded147#67d01a2783b73f288c7a04e0262c3ce936ded147"
 dependencies = [
  "gpui",
  "serde_json",
@@ -3090,7 +3080,7 @@ dependencies = [
 [[package]]
 name = "native-window-chrome"
 version = "0.1.0"
-source = "git+https://github.com/native-rs/sdk?rev=c4f2f3a00281db3d3b2c9724faeaada6d8b7f43a#c4f2f3a00281db3d3b2c9724faeaada6d8b7f43a"
+source = "git+https://github.com/native-rs/sdk?rev=67d01a2783b73f288c7a04e0262c3ce936ded147#67d01a2783b73f288c7a04e0262c3ce936ded147"
 dependencies = [
  "windows-sys 0.61.2",
 ]
