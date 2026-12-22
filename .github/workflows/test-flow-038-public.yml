@@ -1,0 +1,48 @@
+name: Public Flow 0.3.8 installation and historical upgrade
+on:
+  push:
+    branches: [qa/flow-038-public-upgrade]
+permissions: { contents: read }
+jobs:
+  public:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {family: standard, previous: 0.3.7, asset: Flow-Setup-0.3.8-x64.exe, sha: 53c1bd879d219b59baba7cf5268a2735601b99438c6da572bdbbf956a738be84}
+          - {family: preview, previous: 0.3.7, asset: Flow-Preview-Setup-0.3.8-x64.exe, sha: d2036542548c669392188648a0dfca03ce2cb3dbf672ccfd3a9707ebcb2375a4}
+          - {family: preview, previous: 0.3.0, asset: Flow-Preview-Setup-0.3.8-x64.exe, sha: d2036542548c669392188648a0dfca03ce2cb3dbf672ccfd3a9707ebcb2375a4}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Fetch exact published bytes anonymously and upgrade the real previous public installation
+        shell: pwsh
+        env:
+          FAMILY: ${{ matrix.family }}
+          PREVIOUS: ${{ matrix.previous }}
+          ASSET: ${{ matrix.asset }}
+          EXPECTED: ${{ matrix.sha }}
+        run: |
+          $uri="https://github.com/native-rs/flow/releases/download/v0.3.8/$env:ASSET"
+          $dir=New-Item "candidates/$env:FAMILY" -ItemType Directory -Force
+          $path=Join-Path $dir $env:ASSET
+          Invoke-WebRequest $uri -OutFile $path -TimeoutSec 90
+          $side=Invoke-RestMethod "$uri.sha256"
+          if((Get-FileHash $path).Hash -ine $env:EXPECTED -or ($side.Trim() -split '\s+')[0] -ine $env:EXPECTED){throw 'Public asset or sidecar differs'}
+          Write-Host "Verified public file: $uri size=$((Get-Item $path).Length) sha=$env:EXPECTED"
+          if($env:PREVIOUS -eq '0.3.0'){
+            ./scripts/qa-first-install.ps1 -Previous '0.3.0' -Version '0.3.8' -Candidate $path
+          } else {
+            ./scripts/qa-discovery.ps1 -Family $env:FAMILY -LastOwner self -Previous '0.3.7'
+          }
+      - uses: actions/upload-artifact@v5
+        with:
+          name: flow-public-${{ matrix.family }}-${{ matrix.previous }}
+          path: |
+            evidence.json
+            nsis-upgrade.json
+            installed-engine.json
+          if-no-files-found: error

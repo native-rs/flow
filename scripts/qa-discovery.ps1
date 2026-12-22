@@ -63,6 +63,7 @@ if ($Family -eq 'preview' -and $LastOwner -eq 'self') {
 }
 Start-Checked $candidate $i.args
 if (!(Test-Path -LiteralPath $i.exe) -or (Get-Item $i.exe).VersionInfo.ProductVersion -ne $release -or [IO.File]::ReadAllText($marker) -ine $i.exe -or (Get-ItemProperty $i.key).DisplayVersion -ne $release) { throw 'Upgrade failed' }
+[ordered]@{family=$Family;version=(Get-Item $i.exe).VersionInfo.ProductVersion;installedBytes=(Get-Item $i.exe).Length;installedSha=(Get-FileHash $i.exe).Hash;publicSetup=$candidateHash} | ConvertTo-Json | Tee-Object 'installed-engine.json'
 if ($LastOwner -eq 'other') { Install $other }
 [IO.File]::WriteAllText($off,'')
 New-Item $archive -ItemType Directory -Force | Out-Null
