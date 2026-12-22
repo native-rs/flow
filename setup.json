@@ -1,7 +1,7 @@
 {
   "id": "native.flow",
   "name": "Flow",
-  "version": "0.3.7",
+  "version": "0.3.8",
   "summary": "Копирование и перенос файлов",
   "exe": "Flow.exe",
   "dir": "native\\Flow Preview",

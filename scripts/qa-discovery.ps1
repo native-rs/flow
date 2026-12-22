@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([ValidateSet('standard','preview')][string]$Family,[ValidateSet('self','other')][string]$LastOwner,[ValidateSet('0.3.4','0.3.5','0.3.6')][string]$Previous)
+param([ValidateSet('standard','preview')][string]$Family,[ValidateSet('self','other')][string]$LastOwner,[ValidateSet('0.3.3','0.3.4','0.3.5','0.3.6','0.3.7')][string]$Previous)
 $ErrorActionPreference='Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_ACTIONS -ne 'true') { throw 'Isolated CI runner required' }
 $base=Join-Path $env:LOCALAPPDATA 'Programs\native'
@@ -9,8 +9,10 @@ $off=Join-Path $discovery 'native.flow.off'
 $archive=Join-Path $env:LOCALAPPDATA 'native\Flow'
 $reg='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
 $publishedDigests=@{
+  '0.3.3'=@{standard='d2ff9a43ff670507599cbcecce42ec657f45849fa3f75e064dd41b24ffc20575'; preview='3c543cb5276d5f3fb1095f3dbc30cdbc4fec63302e8742bd0d08e9a6bdbd39c4'}
   '0.3.4'=@{standard='f79359bbaf0e068030aa430b22eaea0cf95e65a9e5378947fcd5357ed3b723ef'; preview='753e1a5647816f627027c23934a962af089ffa680cda8e4d77c62fbc0d80878b'}
   '0.3.5'=@{standard='9f7ed6cb7732208442e45754f13cd592ad52acf5207b560c4e1167a52ed84623'; preview='26a117b3eeb58a3dd127cf6a71c604ddec3807d03cd4b787c139745ce37abe5f'}
+  '0.3.7'=@{standard='9d70030e9611678e4ecb663bd9185b7c753edb44ec2ffcff465e78d3e10309e7'; preview='64c338d261175fd7534ef248ec57161cffa0c4aded5e50e63abdddf75839f61d'}
   '0.3.6'=@{standard='3044339d26e78a452ce14ec675bebaa6a3f790c71bd4473d667b39232ae05adc'; preview='134ba8ab8eea33ee4747049969de4ecf56e5050aeed5ca406da7802f56a37bfa'}
 }
 $aa=@{

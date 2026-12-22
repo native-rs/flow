@@ -30,21 +30,28 @@ pub struct Desktop {
     pub hwnd: usize,
     _subscriptions: Vec<Subscription>,
 }
-fn palette(theme: &str, w: &Window) -> NativeTheme {
+fn app_accent(text: &str) -> native_ui::Accent {
+    Profile::from_stored_for(text, "flow").accent
+}
+
+fn profile(theme: &str, accent: native_ui::Accent) -> Profile {
+    // The local mode and opaque panel stay in charge. The shared appearance only owns the accent.
+    Profile {
+        mode: theme.parse().unwrap_or_default(),
+        accent,
+        material: Material::Solid,
+        ..Profile::DEFAULT
+    }
+}
+
+fn palette(theme: &str, accent: native_ui::Accent, w: &Window) -> NativeTheme {
     let system_dark = matches!(
         w.appearance(),
         WindowAppearance::Dark | WindowAppearance::VibrantDark
     );
-    NativeTheme::resolve(
-        Profile {
-            mode: theme.parse().unwrap_or_default(),
-            // The compact transfer and queue shipped as opaque surfaces.
-            material: Material::Solid,
-            ..Profile::default()
-        },
-        system_dark,
-    )
+    NativeTheme::resolve(profile(theme, accent), system_dark)
 }
+
 impl Desktop {
     pub(crate) fn new(
         placeholder: &'static str,
@@ -63,7 +70,7 @@ impl Desktop {
         };
         #[cfg(not(windows))]
         let hwnd = 0;
-        let theme = palette("system", w);
+        let theme = palette("system", app_accent(&native_ui::look()), w);
         cx.set_global(theme);
         let query = cx.new(|cx| InputState::new(placeholder, cx));
         let focus = cx.focus_handle();
@@ -107,6 +114,11 @@ impl Desktop {
             }),
             cx.observe_window_appearance(w, |this, w, cx| {
                 this.sync_theme(w, cx);
+            }),
+            cx.observe_window_activation(w, |this, w, cx| {
+                if w.is_window_active() {
+                    this.apply_accent(app_accent(&native_ui::look()), w, cx);
+                }
             }),
             // A transfer can finish while its Pause/Resume control holds focus.
             // Keep window shortcuts and the next Tab on the surviving root.
@@ -152,8 +164,12 @@ impl Desktop {
         }
     }
     pub fn sync_theme(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let t = palette(&self.theme_name, w);
-        if t.scheme != self.theme.scheme {
+        self.apply_accent(self.theme.profile.accent, w, cx);
+    }
+
+    fn apply_accent(&mut self, accent: native_ui::Accent, w: &mut Window, cx: &mut Context<Self>) {
+        let t = palette(&self.theme_name, accent, w);
+        if t.scheme != self.theme.scheme || t.profile != self.theme.profile {
             self.theme = t;
             cx.set_global(t);
         }
@@ -339,13 +355,7 @@ pub fn open(
     gpui_platform::application().run(move |cx| {
         // Use the SDK input and bind its actions once. Linking a private
         // text_input alongside SDK native-ui registers GPUI actions twice.
-        init(
-            Profile {
-                material: Material::Solid,
-                ..Profile::default()
-            },
-            cx,
-        );
+        init(profile("system", app_accent(&native_ui::look())), cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
@@ -393,4 +403,31 @@ pub fn open(
         })
         .detach();
     });
+}
+
+#[cfg(test)]
+mod shared_accent_tests {
+    use super::{Material, app_accent, profile};
+    use native_ui::{Accent, ThemeMode};
+
+    #[test]
+    fn only_our_application_accent_changes_light_and_dark_render_tokens() {
+        let own = app_accent("accent.other=orange\n");
+        assert_eq!(own, Accent::Green);
+        let custom = app_accent("accent.flow=teal\naccent.other=berry\n");
+        assert_eq!(custom, Accent::Teal);
+        let before = profile("dark", own);
+        let after = profile("dark", custom);
+        assert_eq!(after.mode, ThemeMode::Dark);
+        assert_eq!(after.material, Material::Solid);
+        for dark in [true, false] {
+            let mode = if dark { "dark" } else { "light" };
+            let a = profile(mode, own).theme(dark).colors;
+            let b = profile(mode, custom).theme(dark).colors;
+            assert_ne!(a.action, b.action);
+            assert_ne!(a.selected, b.selected);
+            assert_eq!(a.paper, b.paper);
+        }
+        assert_eq!(before.density, after.density);
+    }
 }

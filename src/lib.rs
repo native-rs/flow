@@ -51,12 +51,69 @@ fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
         f.write_all(&serde_json::to_vec(value)?)?;
         f.sync_all()?;
         drop(f);
-        fs::rename(&tmp, path)
+        replace_snapshot(&tmp, path)
     })();
     if result.is_err() {
         let _ = fs::remove_file(tmp);
     }
     result
+}
+// MoveFileExW can report ACCESS_DENIED rather than SHARING_VIOLATION when
+// the destination is open without FILE_SHARE_DELETE. Probe the DELETE *access*
+// on the existing name; opening a handle does not rename, unlink or change it.
+// An actual ACL denial, a missing path or any other error is not retried.
+#[cfg(windows)]
+fn temporary_reader_lock(error: &io::Error, path: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    match error.raw_os_error() {
+        Some(32 | 33) => true,
+        Some(5) => File::options()
+            .access_mode(0x0001_0000) // DELETE
+            .share_mode(7) // READ | WRITE | DELETE
+            .custom_flags(0x0020_0000) // OPEN_REPARSE_POINT, no link traversal
+            .open(path)
+            .is_err_and(|e| matches!(e.raw_os_error(), Some(32 | 33))),
+        _ => false,
+    }
+}
+
+// A Windows reader can briefly omit FILE_SHARE_DELETE. Keep the previous
+// durable record in place until the atomic rename succeeds; never unlink it.
+fn replace_snapshot(tmp: &Path, path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    for pause_ms in [8, 16, 32, 64, 100, 150, 200, 250, 300] {
+        match fs::rename(tmp, path) {
+            Err(e) if temporary_reader_lock(&e, path) => {
+                std::thread::sleep(std::time::Duration::from_millis(pause_ms));
+            }
+            result => return result,
+        }
+    }
+    fs::rename(tmp, path)
+}
+#[cfg(all(test, windows))]
+#[test]
+fn durable_status_survives_windows_readers_without_delete_sharing() -> io::Result<()> {
+    use std::{os::windows::fs::OpenOptionsExt, time::Duration};
+
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("progress.json");
+    write_json(&path, &1)?;
+    let reader = File::options().read(true).share_mode(1).open(&path)?;
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(180));
+        drop(reader);
+    });
+    write_json(&path, &2)?;
+    release.join().unwrap();
+    assert_eq!(fs::read(&path)?, b"2");
+
+    let _persistent_reader = File::options().read(true).share_mode(1).open(&path)?;
+    let err = write_json(&path, &3).unwrap_err();
+    assert!(temporary_reader_lock(&err, &path));
+    assert_eq!(fs::read(&path)?, b"2");
+    assert_eq!(fs::read_dir(dir.path())?.count(), 1);
+    Ok(())
 }
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 pub struct Spec {

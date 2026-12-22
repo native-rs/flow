@@ -9,8 +9,11 @@ gpui = { version = "=0.3.0", features = ["test-support"] }
 gpui_platform = { version = "=0.3.0", features = ["test-support"] }
 gpui_renderer_wgpu = { version = "=0.3.0", features = ["test-support"] }
 native-flow = { path = ".." }
-native-ui = {git="https://github.com/native-rs/sdk",rev="a8fdbf43fd90306c808fd80a883fa5bf70633e84",features=["gpui"]}
+native-ui = {git="https://github.com/native-rs/sdk",rev="67d01a2783b73f288c7a04e0262c3ce936ded147",features=["gpui"]}
 raw-window-handle = "0.6"
 serde_json = "1"
 unicode-segmentation = "1"
 async-channel = "2"
+
+[patch."https://github.com/native-rs/bridge"]
+native-contracts = {git="https://github.com/native-rs/sdk",rev="67d01a2783b73f288c7a04e0262c3ce936ded147"}
