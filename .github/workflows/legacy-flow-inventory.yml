@@ -11,7 +11,7 @@ jobs:
     strategy:
       max-parallel: 2
       fail-fast: false
-      matrix: {previous: ['0.3.0']}
+      matrix: {previous: ['0.3.1','0.3.2','0.3.3']}
     steps:
       - uses: actions/checkout@v6
         with: { persist-credentials: false }
