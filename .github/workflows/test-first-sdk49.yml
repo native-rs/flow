@@ -1,0 +1,52 @@
+name: Flow historical installer isolation
+on:
+  push:
+    branches: [qa/flow-first-sdk49]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  repackage:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v6
+        with:
+          name: preview-setup
+          run-id: 50993902886
+          github-token: ${{ github.token }}
+          path: previous
+      - name: Recover known candidate application from previous verified .3.8 installer
+        shell: pwsh
+        run: |
+          $p=Start-Process '.\previous\Flow-Preview-Setup-0.3.8-x64.exe' -ArgumentList '/silent' -Wait -PassThru
+          if ($p.ExitCode){throw "Earlier candidate failed: $($p.ExitCode)"}
+          $root=Join-Path $env:LOCALAPPDATA 'Programs/native/Flow Preview'
+          if ((Get-Item "$root/Flow.exe").VersionInfo.ProductVersion -cne '0.3.8'){throw 'Not a .3.8 candidate executable'}
+          $null=New-Item .\payload -ItemType Directory
+          Copy-Item "$root/Flow.exe" .\payload
+          Copy-Item vendor/native-desktop/LICENSE .\payload/gpui-apache.txt
+          Copy-Item assets/Inter-OFL.txt .\payload/Inter-LICENSE.txt
+          $manifest=Get-Content -Raw setup.json | ConvertFrom-Json
+          $manifest.version='0.3.8';$manifest|ConvertTo-Json -Depth 8|Set-Content -NoNewline -Encoding utf8NoBOM .\qa-manifest.json
+          Get-FileHash .\payload\Flow.exe
+      - uses: actions/cache@v4
+        id: setup-tool
+        with:
+          path: ~/.cargo/bin/native-setup.exe
+          key: native-setup-f691416be7babc05b86b19cfb645559b6a415d27
+      - if: steps.setup-tool.outputs.cache-hit != 'true'
+        run: cargo install --git https://github.com/native-rs/sdk --rev f691416be7babc05b86b19cfb645559b6a415d27 native-setup --locked
+      - run: native-setup pack --manifest qa-manifest.json --payload payload --out candidate.exe
+      - uses: actions/upload-artifact@v5
+        with: {name: sdk49-only-candidate, path: candidate.exe, if-no-files-found: error}
+  original:
+    needs: repackage
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v6
+        with: {name: sdk49-only-candidate}
+      - run: ./scripts/qa-first-install.ps1 -Previous '0.3.0' -Version '0.3.8' -Candidate candidate.exe
+      - uses: actions/upload-artifact@v5
+        with: {name: first-setup-proof, path: nsis-upgrade.json, if-no-files-found: error}
