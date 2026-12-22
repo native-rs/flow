@@ -258,9 +258,11 @@ try {
   Wait-Layout $app 231
   # Reopened controls talk to the original worker, rather than a second transfer.
   Wait-State 'running'
-  Click-InWindow $app 469 78
+  Tab-To $app $toggleId 'Приостановить передачу'
+  Send-FlowKey $app ' '
   Wait-State 'paused'
-  Click-InWindow $app 469 78
+  Expect-Focus $app $toggleId 'Возобновить передачу'
+  Send-FlowKey $app '{ENTER}'
   Wait-State 'running'
   $env:FLOW_TEST_VERIFY_HOLD = "$env:RUNNER_TEMP/flow-ui-job.json"
   & ./target/release/examples/verify.exe
