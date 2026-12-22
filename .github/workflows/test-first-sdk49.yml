@@ -37,7 +37,15 @@ jobs:
           key: native-setup-f691416be7babc05b86b19cfb645559b6a415d27
       - if: steps.setup-tool.outputs.cache-hit != 'true'
         run: cargo install --git https://github.com/native-rs/sdk --rev f691416be7babc05b86b19cfb645559b6a415d27 native-setup --locked
-      - run: native-setup pack --manifest qa-manifest.json --payload payload --out candidate.exe
+      - name: Wait for final payload and validate archive footer
+        run: |
+          $bin=(Get-Command native-setup.exe).Source
+          $p=Start-Process $bin -ArgumentList @('pack','--manifest','qa-manifest.json','--payload','payload','--out','candidate.exe') -NoNewWindow -Wait -PassThru
+          if ($p.ExitCode){throw "Packer returned $($p.ExitCode)"}
+          $b=[IO.File]::ReadAllBytes((Resolve-Path candidate.exe))
+          if ([Convert]::ToHexString($b[($b.Length-8)..($b.Length-1)]) -cne '4E41544956450100'){throw 'Incomplete installer'}
+          Get-FileHash candidate.exe
+
       - uses: actions/upload-artifact@v5
         with: {name: sdk49-only-candidate, path: candidate.exe, if-no-files-found: error}
   original:
