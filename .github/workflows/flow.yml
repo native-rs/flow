@@ -118,6 +118,7 @@ jobs:
         last_owner: [self, other]
         previous: ['0.3.4']
         include:
+          - { family: standard, last_owner: self, previous: '0.3.3' }
           - { family: standard, last_owner: self, previous: '0.3.5' }
           - { family: preview, last_owner: self, previous: '0.3.5' }
           - { family: standard, last_owner: self, previous: '0.3.6' }
@@ -158,8 +159,36 @@ jobs:
           path: candidate
       - run: pwsh -NoLogo -NoProfile -STA -File ./scripts/qa-standalone-draft.ps1 -Build candidate
 
+  historical-upgrade:
+    needs: desktop
+    runs-on: windows-2025
+    timeout-minutes: 10
+    strategy:
+      max-parallel: 2
+      fail-fast: false
+      matrix:
+        previous: ['0.3.0', '0.3.1', '0.3.2', '0.3.3']
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v6
+        with:
+          name: preview-setup
+          path: candidate
+      - name: Upgrade untouched original in place, refuse modified or locked files, preserve user state
+        shell: pwsh
+        run: |
+          $v=(Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
+          ./scripts/qa-first-install.ps1 -Previous '${{ matrix.previous }}' -Version $v -Candidate "candidate/Flow-Preview-Setup-$v-x64.exe"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: historical-upgrade-${{ matrix.previous }}
+          path: nsis-upgrade.json
+          if-no-files-found: error
+
   preview:
-    needs: [engine, desktop, discovery, standalone-drafts]
+    needs: [engine, desktop, discovery, standalone-drafts, historical-upgrade]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
