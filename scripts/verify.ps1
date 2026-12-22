@@ -158,12 +158,28 @@ function Expect-Ring ($app, [string]$id, [int]$ink) {
     } finally { $g.Dispose(); $im.Dispose() }
   } "keyboard focus ring on $id"
 }
-function Read-Progress {
-  try { return Get-Content -LiteralPath $hold.status -Raw | ConvertFrom-Json }
-  catch { return $null }
+function Read-Snapshot ([string]$path) {
+  $file=$null
+  $reader=$null
+  try {
+    $file=[IO.File]::Open($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    $reader=[IO.StreamReader]::new($file)
+    return ($reader.ReadToEnd() | ConvertFrom-Json)
+  } catch { return $null }
+  finally { if ($reader) {$reader.Dispose()}; if ($file) {$file.Dispose()} }
 }
+function Read-Progress { return Read-Snapshot $hold.status }
 function Wait-State ([string]$state) {
-  Wait-Until { (Read-Progress).state -eq $state } "transfer state $state (was $((Read-Progress).state))"
+  $end=[DateTime]::UtcNow.AddSeconds(10)
+  do {
+    $last=Read-Progress
+    if ($last.state -eq $state) {return}
+    Start-Sleep -Milliseconds 100
+  } while ([DateTime]::UtcNow -lt $end)
+  $root=Split-Path (Split-Path $hold.status)
+  $job=Read-Snapshot (Join-Path $root "jobs/$($hold.id).json")
+  $processes=@(Get-Process Flow -ErrorAction SilentlyContinue | ForEach-Object {"$($_.Id):$($_.MainWindowHandle)"})
+  throw "Timed out waiting for $state; public=$($last.state) ($($last.message)), job=$($job.state) ($($job.message)) cursor=$($job.cursor), Flow pid:hwnd=$($processes -join ',')"
 }
 $core = Join-Path $env:LOCALAPPDATA 'native/core/settings.v1.json'
 $look = Join-Path (Split-Path $core) 'look.v1.txt'
