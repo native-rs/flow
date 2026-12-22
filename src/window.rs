@@ -39,19 +39,61 @@ pub fn run(queue: Queue, show_queue: bool) -> Result<(), Box<dyn std::error::Err
         .truncate(false)
         .write(true)
         .open(queue.0.join("worker.lock"))?;
-    runner.try_lock()?;
-    queue.recover()?;
-    let stop = Arc::new(AtomicBool::new(false));
-    let end = stop.clone();
-    let closed = stop.clone();
+    // The UI owns the named instance mutex. The transfer owns a different lock;
+    // a reopened window must not recover or interrupt somebody else's active job.
+    let owns_queue = match runner.try_lock().map_err(std::io::Error::from) {
+        Ok(()) => {
+            queue.recover()?;
+            true
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => false,
+        Err(e) => return Err(e.into()),
+    };
+    let ui_closed = Arc::new(AtomicBool::new(false));
+    let end = ui_closed.clone();
+    let closed = ui_closed.clone();
     let worker_queue = queue.clone();
-    let worker = std::thread::spawn(move || {
+    let worker = std::thread::spawn(move || -> std::io::Result<()> {
+        if !owns_queue {
+            loop {
+                match runner.try_lock().map_err(std::io::Error::from) {
+                    Ok(()) => break,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        // Somebody is still finishing in the background. A second
+                        // closed window should not sit around waiting for that job.
+                        if end.load(Ordering::Acquire)
+                            && !worker_queue.list()?.iter().any(|j| j.state == "queued")
+                            && std::fs::read_dir(worker_queue.0.join("control"))?
+                                .next()
+                                .is_none()
+                        {
+                            return Ok(());
+                        }
+                        std::thread::sleep(Duration::from_millis(220));
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+            worker_queue.recover()?;
+        }
         let _lock = runner;
-        while !end.load(Ordering::Relaxed) {
-            match worker_queue.step(&end) {
-                Ok(true) => continue,
-                Ok(false) => std::thread::sleep(Duration::from_millis(220)),
-                Err(_) => std::thread::sleep(Duration::from_secs(1)),
+        let process_stop = AtomicBool::new(false); // The window close is not cancellation.
+        loop {
+            let progressed = match worker_queue.step(&process_stop) {
+                Ok(progressed) => progressed,
+                Err(e) if end.load(Ordering::Acquire) => return Err(e),
+                Err(_) => {
+                    std::thread::sleep(Duration::from_secs(1));
+                    continue;
+                }
+            };
+            if !progressed {
+                if end.load(Ordering::Acquire) {
+                    // Clear a completed Current task even when no UI is polling.
+                    worker_queue.publish_current(&worker_queue.list()?, &mut None)?;
+                    return Ok(());
+                }
+                std::thread::sleep(Duration::from_millis(220));
             }
         }
     });
@@ -151,8 +193,11 @@ pub fn run(queue: Queue, show_queue: bool) -> Result<(), Box<dyn std::error::Err
             )
         }),
     );
-    stop.store(true, Ordering::Relaxed);
-    let _ = worker.join();
+    ui_closed.store(true, Ordering::Release);
+    drop(_guard); // A new launch can open a fresh window while this process drains.
+    worker
+        .join()
+        .map_err(|_| std::io::Error::other("transfer worker panicked"))??;
     Ok(())
 }
 use native_contracts::{ConflictPolicy, TransferMode};
