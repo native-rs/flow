@@ -42,7 +42,10 @@ pub fn run(queue: Queue, show_queue: bool) -> Result<(), Box<dyn std::error::Err
     // The UI owns the named instance mutex. The transfer owns a different lock;
     // a reopened window must not recover or interrupt somebody else's active job.
     let owns_queue = match runner.try_lock().map_err(std::io::Error::from) {
-        Ok(()) => { queue.recover()?; true }
+        Ok(()) => {
+            queue.recover()?;
+            true
+        }
         Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => false,
         Err(e) => return Err(e.into()),
     };
@@ -60,7 +63,9 @@ pub fn run(queue: Queue, show_queue: bool) -> Result<(), Box<dyn std::error::Err
                         // closed window should not sit around waiting for that job.
                         if end.load(Ordering::Acquire)
                             && !worker_queue.list()?.iter().any(|j| j.state == "queued")
-                            && std::fs::read_dir(worker_queue.0.join("control"))?.next().is_none()
+                            && std::fs::read_dir(worker_queue.0.join("control"))?
+                                .next()
+                                .is_none()
                         {
                             return Ok(());
                         }
@@ -190,7 +195,9 @@ pub fn run(queue: Queue, show_queue: bool) -> Result<(), Box<dyn std::error::Err
     );
     ui_closed.store(true, Ordering::Release);
     drop(_guard); // A new launch can open a fresh window while this process drains.
-    worker.join().map_err(|_| std::io::Error::other("transfer worker panicked"))??;
+    worker
+        .join()
+        .map_err(|_| std::io::Error::other("transfer worker panicked"))??;
     Ok(())
 }
 use native_contracts::{ConflictPolicy, TransferMode};
