@@ -20,13 +20,13 @@
 
 ## Как выглядит передача
 
-[Макет Flow в Design](https://github.com/native-rs/design/blob/main/docs/desktop.md#передача--flow) показывает замысел. Ниже сам **установленный Flow 0.3.7**: та же передача до и после «Подробнее». График заменяет полосу, а не дублирует её.
+[Макет Flow в Design](https://github.com/native-rs/design/blob/main/docs/desktop.md#передача--flow) показывает замысел. Ниже установленный **[Flow 0.3.8](https://github.com/native-rs/flow/releases/tag/v0.3.8)** копирует тестовые файлы. Сверху компактное окно, снизу та же передача после нажатия «Подробнее»: график скорости занимает место полосы, не дублирует её.
 
-![Компактный Flow: процент, маршрут и полоса прогресса](docs/releases/0.3.7/compact.png)
+![Flow 0.3.8: процент, маршрут, полоса и текущий файл](docs/releases/0.3.8/compact.png)
 
-![После «Подробнее»: график скорости на месте полосы](docs/releases/0.3.7/details.png)
+![Flow 0.3.8: график скорости вместо полосы, оставшийся объём и время](docs/releases/0.3.8/details.png)
 
-Источник: [прогон опубликованной версии](https://github.com/native-rs/flow/actions/runs/50473156099), артефакт `flow-window`: `compact-running.png` и `frames/001-details.png`. Снимки сохранены без изменений, на тестовых файлах.
+[Проверка опубликованной сборки и исходные PNG](https://github.com/native-rs/flow/actions/runs/51001423006/artifacts/17523751793). Снимки обычной установки на Windows Server 2025 x64, не макет. Для показа убран только фон рабочего стола вокруг окна. Полные исходные кадры: [полоса](docs/releases/0.3.8/source/compact.png) · [график](docs/releases/0.3.8/source/details.png). [Как выглядел Flow 0.3.7](docs/releases/0.3.7/compact.png).
 
 ## Вместе с Path и отдельно
 
