@@ -1,0 +1,28 @@
+name: Focused Windows durable snapshot regression
+on:
+  push:
+    branches: [qa/flow-snapshot-share]
+permissions: { contents: read }
+jobs:
+  focused:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          $code=[IO.File]::ReadAllText((Resolve-Path src/lib.rs));$start=$code.IndexOf('fn write_json(');$stop=$code.IndexOf('#[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]',$start)
+          if($start -lt 0 -or $stop -lt $start){throw 'Source boundaries changed'}
+          $root=Join-Path $env:RUNNER_TEMP 'flow-snapshot-test'
+          $null=New-Item "$root/src" -ItemType Directory -Force
+          $decl='use serde::Serialize; use std::{fs::{self, File}, io::{self, Write}, path::Path, sync::atomic::{AtomicU64, Ordering}};'
+          [IO.File]::WriteAllText("$root/src/lib.rs",$decl+$code.Substring($start,$stop-$start))
+          @'
+          [package]
+          name = "flow-snapshot-qa"
+          version = "0.0.1"
+          edition = "2024"
+          [dependencies]
+          serde = "1"
+          serde_json = "1"
+          tempfile = "3"
+          '@|Set-Content "$root/Cargo.toml"
+          cargo test --manifest-path "$root/Cargo.toml" --lib -- --nocapture
