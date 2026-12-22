@@ -67,7 +67,7 @@ function Wait-Until($check, [string]$why, [int]$seconds = 10) {
 }
 function Get-FlowWindow {
   return Get-Process Flow -ErrorAction SilentlyContinue |
-    Where-Object Path -eq $env:FLOW_TEST_EXE | Select-Object -First 1
+    Where-Object { $_.Path -eq $env:FLOW_TEST_EXE -and $_.MainWindowHandle } | Select-Object -First 1
 }
 function Client-Height ($app) {
   $rect = New-Object FlowShot+Box
@@ -162,6 +162,7 @@ try {
   if ($LASTEXITCODE) { throw 'integration failed' }
   $hold = Get-Content -LiteralPath $env:FLOW_TEST_HOLD -Raw | ConvertFrom-Json
   Remove-Item Env:\FLOW_TEST_HOLD
+  Wait-Until {Get-FlowWindow} 'Flow initial window'
   $app = Get-FlowWindow
   if (!$app) { throw 'Flow exited' }
   $originalId = $app.Id
@@ -226,15 +227,19 @@ try {
   Send-FlowKey $app '{ENTER}'
   Wait-State 'running'
 
-  # Minimize keeps the transfer alive, while closing preserves a resumable partial result.
+  # Minimize and close both leave the running transfer alive; close removes the window.
   [void][FlowShot]::ShowWindow($app.MainWindowHandle,6)
   Wait-Until { [FlowShot]::IsIconic($app.MainWindowHandle) } 'minimize'
   $before = (Read-Progress).bytes
   Wait-Until { (Read-Progress).bytes -gt $before } 'progress while minimized'
   [void][FlowShot]::ShowWindow($app.MainWindowHandle,9)
   Wait-Layout $app 394
-  if ((!$app.CloseMainWindow()) -or (!$app.WaitForExit(9000))) { throw 'Flow did not close' }
-  Wait-State 'paused'
+  $background = $app
+  if (!$app.CloseMainWindow()) { throw 'Flow window ignored close' }
+  Wait-Until { $background.Refresh(); !$background.MainWindowHandle } 'closed Flow window'
+  $before = (Read-Progress).bytes
+  Wait-Until { (Read-Progress).state -eq 'running' -and (Read-Progress).bytes -gt $before } 'progress with no Flow window'
+  if (Get-FlowWindow) { throw 'a hidden copy unexpectedly opened a window' }
 
   # Cold activation opens the queue; a second activation brings back that same process and queue.
   $app = Start-Process -FilePath $env:FLOW_TEST_EXE -ArgumentList '--show-queue' -PassThru
@@ -244,18 +249,23 @@ try {
   Wait-Layout $app 231
   $show = Start-Process -FilePath $env:FLOW_TEST_EXE -ArgumentList '--show-queue' -PassThru
   if (!$show.WaitForExit(9000) -or $show.ExitCode) { throw 'queue activation failed' }
-  $instances = @(Get-Process Flow | Where-Object Path -eq $env:FLOW_TEST_EXE)
+  $instances = @(Get-Process Flow | Where-Object { $_.Path -eq $env:FLOW_TEST_EXE -and $_.MainWindowHandle })
   if ($instances.Count -ne 1 -or $instances[0].Id -ne $app.Id -or $app.Id -eq $originalId) { throw 'expected a single restarted Flow window' }
   Wait-Layout $app 546 'warm --show-queue'
   Save-Window $app 'frames/004-queue-warm'
   Click-InWindow $app 521 61
   Wait-Layout $app 231
+  # Reopened controls talk to the original worker, rather than a second transfer.
+  Wait-State 'running'
+  Click-InWindow $app 469 78
+  Wait-State 'paused'
   Click-InWindow $app 469 78
   Wait-State 'running'
   $env:FLOW_TEST_VERIFY_HOLD = "$env:RUNNER_TEMP/flow-ui-job.json"
   & ./target/release/examples/verify.exe
   if ($LASTEXITCODE) { throw 'the resumed copy did not match the source' }
   Remove-Item Env:\FLOW_TEST_VERIFY_HOLD
+  if (!$background.WaitForExit(9000)) { throw 'finished background worker remained resident' }
   Save-Window $app 'desktop'
   # The focused transport button no longer exists after completion. Keyboard
   # shortcuts still have to reach the window rather than a stale focus target.
@@ -303,6 +313,20 @@ try {
   if ((Get-ChildItem -LiteralPath $hold.target -File).Count -ge 16) { throw 'The fixture completed before cancellation' }
   if (Get-ChildItem -LiteralPath $hold.target -Force -Directory -Filter '.flow-*') { throw 'Cancel left an incomplete staging folder' }
   Remove-Item -LiteralPath (Split-Path $hold.source) -Recurse
+  # Full transfer, no reopen at all: externally submitted fixture, real close,
+  # byte-for-byte result and idle process exit. No Hub or Shell is required.
+  $env:FLOW_TEST_CANCEL_HOLD = "$env:RUNNER_TEMP/flow-hidden-completion.json"
+  & ./target/release/examples/verify.exe
+  if ($LASTEXITCODE) { throw 'hidden-completion fixture failed' }
+  $hold = Get-Content -LiteralPath $env:FLOW_TEST_CANCEL_HOLD -Raw | ConvertFrom-Json
+  Remove-Item Env:\FLOW_TEST_CANCEL_HOLD
+  Wait-State 'running'
+  if (!$app.CloseMainWindow()) { throw 'could not close for hidden completion' }
+  Wait-Until { $app.Refresh(); !$app.MainWindowHandle } 'no window while completing'
+  $env:FLOW_TEST_VERIFY_HOLD = "$env:RUNNER_TEMP/flow-hidden-completion.json"
+  & ./target/release/examples/verify.exe
+  if ($LASTEXITCODE -or !$app.WaitForExit(9000)) { throw 'headless completion or idle exit failed' }
+  Remove-Item Env:\FLOW_TEST_VERIFY_HOLD
   Write-Host 'Keyboard/UIA: light pause/Space, focused Enter resume, reverse Tab, safe default/Esc restore, graph, dark queue cancellation, completed SHA verified.'
 } finally {
   Remove-Item -LiteralPath $core -ErrorAction SilentlyContinue
